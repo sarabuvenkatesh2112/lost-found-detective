@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import App from './App';
 import { scorePair } from './lib/matching';
-import { currentReporterId } from './lib/repository';
+import { currentReporterId, repository } from './lib/repository';
 import type { AppData, ItemReport } from './lib/types';
 
 class MockImage {
@@ -115,6 +115,62 @@ describe('Trace MVP flows', () => {
     expect(screen.getByText('Brown leather wallet')).toBeTruthy();
   });
 
+  it('backfills cached community photos without overwriting an uploaded photo', () => {
+    const uploadedPhoto = 'data:image/jpeg;base64,dXBsb2FkZWQ=';
+    const cachedSample: ItemReport = {
+      id: 'demo-found-earbuds', type: 'found', title: 'Black wireless earbuds case', category: 'Electronics',
+      description: 'Black charging case with the left earbud inside. A tiny blue star sticker is tucked inside the lid.',
+      location: 'Raheja Mindspace, Hitec City', occurredAt: '2026-12-10', createdAt: '2026-12-10T05:00:00.000Z',
+      photo: uploadedPhoto, demo: true, status: 'open',
+    };
+    const unrelatedReport: ItemReport = {
+      id: 'user-found-umbrella', type: 'found', title: 'Navy umbrella', category: 'Other',
+      description: 'Compact navy umbrella with a wooden handle.', location: 'Jubilee Hills',
+      occurredAt: '2026-12-10', createdAt: '2026-12-10T05:00:00.000Z',
+      photo: 'data:image/jpeg;base64,dXNlci1pbWFnZQ==', reporterId: currentReporterId, status: 'open',
+    };
+    localStorage.setItem('trace-demo-store-v1', JSON.stringify({ items: [cachedSample, unrelatedReport], claims: [], agentRuns: [] }));
+
+    const loaded = repository.load();
+    expect(loaded.items[0]).toMatchObject({
+      image: '/demo-assets/earbuds-found-wood.webp', photo: uploadedPhoto,
+      description: 'Black charging case with the left earbud inside.',
+    });
+    expect(loaded.items[1]).toEqual(unrelatedReport);
+    const saved = JSON.parse(localStorage.getItem('trace-demo-store-v1') ?? '{}') as AppData;
+    expect(saved.items[0]).toMatchObject({ image: '/demo-assets/earbuds-found-wood.webp', photo: uploadedPhoto });
+    expect(saved.items[0]?.description).not.toMatch(/blue star sticker/i);
+    expect(saved.items[1]).toEqual(unrelatedReport);
+
+    render(<App />);
+    expect((screen.getByAltText('Uploaded photo for Black wireless earbuds case') as HTMLImageElement).getAttribute('src')).toBe(uploadedPhoto);
+  });
+
+  it('uses local community photos in cards and details, and shows an accessible fallback on image error', async () => {
+    const user = userEvent.setup();
+    render(<App />);
+    await user.click(screen.getByRole('button', { name: 'Explore items' }));
+
+    const cardPhotos = Array.from(document.querySelectorAll<HTMLImageElement>('.item-card .item-photo'));
+    expect(cardPhotos).toHaveLength(8);
+    for (const photo of cardPhotos) {
+      expect(photo.getAttribute('src')).toMatch(/^\/demo-assets\/.+\.webp$/);
+      expect(photo.getAttribute('alt')).toBeTruthy();
+    }
+    expect(screen.getAllByText('COMMUNITY SAMPLE')).toHaveLength(8);
+    expect(screen.queryByText(/blue star sticker|white mountain sticker|pressed flower mark|soft green glasses case/i)).toBeNull();
+
+    await user.click(screen.getByRole('button', { name: 'Open Black wireless earbuds case' }));
+    const detail = screen.getByRole('dialog');
+    const detailPhoto = within(detail).getByRole('img', { name: 'Black wireless earbuds in an open charging case on weathered wood.' });
+    expect(detailPhoto.getAttribute('src')).toBe('/demo-assets/earbuds-found-wood.webp');
+    expect(within(detail).getByText('COMMUNITY SAMPLE')).toBeTruthy();
+
+    fireEvent.error(detailPhoto);
+    expect(within(detail).getByRole('img', { name: 'Photo unavailable for Black wireless earbuds case' })).toBeTruthy();
+    expect(within(detail).getByText('COMMUNITY SAMPLE')).toBeTruthy();
+  });
+
   it('posts a found report without requiring a lost-owner clue and keeps contact private', async () => {
     const user = userEvent.setup();
     render(<App />);
@@ -177,6 +233,9 @@ describe('Trace MVP flows', () => {
     await user.click(screen.getByRole('button', { name: 'My reports' }));
     expect(screen.getByText('Black AirPods Pro case')).toBeTruthy();
     expect(screen.getByText('Evidence aligns')).toBeTruthy();
+    const uploadedPhoto = JSON.parse(localStorage.getItem('trace-demo-store-v1') ?? '{}') as { items: { title: string; photo?: string }[] };
+    const uploadedReport = uploadedPhoto.items.find((item) => item.title === 'Black AirPods Pro case');
+    expect(document.querySelector('.my-report-art img')?.getAttribute('src')).toBe(uploadedReport?.photo);
 
     await user.click(screen.getByRole('button', { name: 'Agent activity' }));
     for (const label of ['Intake agent', 'Visual cues agent', 'Context agent', 'Match agent', 'Ownership agent']) {
