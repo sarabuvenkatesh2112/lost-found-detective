@@ -3,6 +3,9 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import App from './App';
+import { scorePair } from './lib/matching';
+import { currentReporterId } from './lib/repository';
+import type { AppData, ItemReport } from './lib/types';
 
 class MockImage {
   naturalWidth = 480;
@@ -35,6 +38,39 @@ afterEach(() => {
   vi.unstubAllGlobals();
   localStorage.clear();
 });
+
+const REVIEW_PRIVATE_CLUE = 'Tiny crescent scratch under the battery cover';
+
+function seedClaimReviewData() {
+  const found: ItemReport = {
+    id: 'owner-found-mouse', type: 'found', title: 'HP wireless mouse', category: 'Electronics',
+    description: 'Wireless optical mouse with silver side buttons and a black scroll wheel.',
+    location: 'T-Hub, Hitec City', occurredAt: '2026-12-10', createdAt: '2026-12-10T05:00:00.000Z',
+    reporterId: currentReporterId, status: 'open',
+  };
+  const lost: ItemReport = {
+    id: 'claimant-lost-mouse', type: 'lost', title: 'HP computer mouse', category: 'Electronics',
+    description: 'Wireless optical mouse with silver side buttons and a black scroll wheel.',
+    location: 'T-Hub, Hitec City', occurredAt: '2026-12-10', createdAt: '2026-12-10T04:00:00.000Z',
+    reporterId: currentReporterId, proofClue: REVIEW_PRIVATE_CLUE, status: 'open',
+  };
+  const data: AppData = { items: [found, lost], claims: [], agentRuns: [] };
+  localStorage.setItem('trace-demo-store-v1', JSON.stringify(data));
+  return { found, lost };
+}
+
+async function submitClaimAndOpenReview(user: ReturnType<typeof userEvent.setup>, answer: string) {
+  render(<App />);
+  await user.click(screen.getByRole('button', { name: 'Explore items' }));
+  await user.click(screen.getByRole('button', { name: 'Open HP wireless mouse' }));
+  await user.click(screen.getByRole('button', { name: /i think this is mine/i }));
+  const claimDialog = screen.getByRole('dialog');
+  await user.type(within(claimDialog).getByLabelText(/what detail can verify it is yours/i), answer);
+  await user.click(within(claimDialog).getByRole('button', { name: /submit private claim/i }));
+  await user.click(screen.getByRole('button', { name: 'My reports' }));
+  await user.click(screen.getByRole('button', { name: 'Review claim for HP wireless mouse' }));
+  return screen.getByRole('dialog');
+}
 
 describe('Trace MVP flows', () => {
   it('loads neighborhood sample reports and filters the browse board', async () => {
@@ -123,5 +159,58 @@ describe('Trace MVP flows', () => {
     for (const label of ['Intake agent', 'Visual cues agent', 'Context agent', 'Match agent', 'Ownership agent']) {
       expect(screen.getAllByText(label).length).toBeGreaterThan(0);
     }
+  });
+
+  it('lets the found-item reporter approve a claim and immediately shows Verified to the claimant', async () => {
+    const user = userEvent.setup();
+    const { found, lost } = seedClaimReviewData();
+    const answer = 'Tiny crescent scratch under the battery cover';
+    expect(scorePair(lost, found)).toBeGreaterThanOrEqual(78);
+
+    const reviewDialog = await submitClaimAndOpenReview(user, answer);
+    expect(within(reviewDialog).getAllByText(answer)).toHaveLength(2);
+    expect(within(reviewDialog).getByText(/private clue from lost report/i)).toBeTruthy();
+    expect(within(reviewDialog).getByText('High text overlap')).toBeTruthy();
+    expect(within(reviewDialog).getByText(/demo reviewer controls/i)).toBeTruthy();
+    expect(within(reviewDialog).getByText(/public match score never approves a claim/i)).toBeTruthy();
+    const beforeDecision = JSON.parse(localStorage.getItem('trace-demo-store-v1') ?? '{}') as { claims: { status: string }[] };
+    expect(beforeDecision.claims[0]?.status).toBe('promising');
+
+    await user.click(within(reviewDialog).getByRole('button', { name: 'Approve Claim' }));
+    expect(await screen.findAllByText('Verified')).toHaveLength(2);
+    await waitFor(() => {
+      const saved = JSON.parse(localStorage.getItem('trace-demo-store-v1') ?? '{}') as { claims: { status: string }[] };
+      expect(saved.claims[0]?.status).toBe('verified');
+    });
+    expect(screen.queryByText(answer)).toBeNull();
+    expect(screen.queryByText(REVIEW_PRIVATE_CLUE)).toBeNull();
+
+    await user.click(screen.getByRole('button', { name: 'Explore items' }));
+    expect(screen.queryByText(answer)).toBeNull();
+    expect(screen.queryByText(REVIEW_PRIVATE_CLUE)).toBeNull();
+  });
+
+  it('does not auto-approve a high-scoring public match and lets the reporter reject the claim', async () => {
+    const user = userEvent.setup();
+    const { found, lost } = seedClaimReviewData();
+    const unrelatedAnswer = 'The left mouse button feels loose';
+    expect(scorePair(lost, found)).toBeGreaterThanOrEqual(78);
+
+    const reviewDialog = await submitClaimAndOpenReview(user, unrelatedAnswer);
+    expect(within(reviewDialog).getByText(unrelatedAnswer)).toBeTruthy();
+    expect(within(reviewDialog).getByText(REVIEW_PRIVATE_CLUE)).toBeTruthy();
+    expect(within(reviewDialog).getByText('Low text overlap')).toBeTruthy();
+    const beforeDecision = JSON.parse(localStorage.getItem('trace-demo-store-v1') ?? '{}') as { claims: { status: string }[] };
+    expect(beforeDecision.claims[0]?.status).toBe('review');
+    expect(beforeDecision.claims[0]?.status).not.toBe('verified');
+
+    await user.click(within(reviewDialog).getByRole('button', { name: 'Reject Claim' }));
+    expect(await screen.findAllByText('Rejected')).toHaveLength(2);
+    await waitFor(() => {
+      const saved = JSON.parse(localStorage.getItem('trace-demo-store-v1') ?? '{}') as { claims: { status: string }[] };
+      expect(saved.claims[0]?.status).toBe('rejected');
+    });
+    expect(screen.queryByText(unrelatedAnswer)).toBeNull();
+    expect(screen.queryByText(REVIEW_PRIVATE_CLUE)).toBeNull();
   });
 });

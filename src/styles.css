@@ -308,8 +308,10 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
 .claim-status > span { width: 5px; height: 5px; border-radius: 50%; background: #c3a860; }
 .claim-promising { color: #618058; background: #edf5e8; }
 .claim-promising > span { background: #8eae6c; }
-.claim-approved, .claim-returned { color: #4f7d69; background: #eaf4ed; }
-.claim-approved > span, .claim-returned > span { background: #6ca280; }
+.claim-approved, .claim-returned, .claim-verified { color: #4f7d69; background: #eaf4ed; }
+.claim-approved > span, .claim-returned > span, .claim-verified > span { background: #6ca280; }
+.claim-rejected { color: #956b5f; background: #fbefea; }
+.claim-rejected > span { background: #c88972; }
 .claims-empty { display: flex; align-items: center; justify-content: space-between; gap: 14px; margin-top: 14px; padding: 13px; border: 1px dashed #e2e8df; border-radius: 9px; background: #fbfcf9; }
 .claims-empty > div { display: flex; flex-direction: column; gap: 4px; }
 .claims-empty strong { color: #596a5d; font-size: 9px; }
@@ -317,6 +319,17 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
 .claims-empty-badge { display: inline-flex; align-items: center; gap: 5px; flex: 0 0 auto; color: #829271 !important; font-size: 7px !important; font-weight: 700; letter-spacing: .5px; }
 .review-disclaimer { display: flex; align-items: flex-start; gap: 6px; margin: 11px 0 0; color: #969f98; font-size: 8px; line-height: 1.5; }
 .review-disclaimer svg { flex: 0 0 auto; color: #97a38e; }
+.incoming-claims-panel { padding: 17px; margin-bottom: 15px; }
+.demo-only-tag { padding: 5px 7px; border: 1px solid #eee4cc; border-radius: 5px; color: #907b4c; background: #fbf7ec; font-size: 7px; font-weight: 800; letter-spacing: .55px; }
+.incoming-claims-intro { margin: 9px 0 0; color: #8e9990; font-size: 8px; line-height: 1.5; }
+.incoming-claim-list { margin-top: 12px; }
+.incoming-claim-row { width: 100%; display: flex; align-items: center; gap: 10px; min-height: 58px; padding: 8px 2px; border: 0; border-top: 1px solid #eff1ed; background: transparent; text-align: left; cursor: pointer; }
+.incoming-claim-row:hover { background: #fbfcf9; }
+.incoming-claim-row:focus-visible { position: relative; z-index: 1; border-radius: 7px; }
+.incoming-claim-row .claim-row-main { min-width: 0; }
+.incoming-claim-action { display: inline-flex; align-items: center; gap: 3px; flex: 0 0 auto; color: #718968; font-size: 8px; font-weight: 700; }
+.demo-review-note { display: flex; align-items: flex-start; gap: 6px; margin: 12px 0 0; color: #95845f; font-size: 8px; line-height: 1.5; }
+.demo-review-note svg { flex: 0 0 auto; margin-top: 1px; }
 
 /* Agent workflow */
 .workflow-chip { display: inline-flex; align-items: center; gap: 7px; padding: 8px 10px; border: 1px solid #e6ece1; border-radius: 8px; color: #6f836d; background: #f8faf5; font-size: 9px; font-weight: 600; }
@@ -418,6 +431,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
 .local-note svg { color: #99a69b; }
 
 .claim-modal { width: min(100%, 480px); }
+.claim-review-modal { width: min(100%, 600px); max-height: 90vh; overflow-y: auto; }
 .claim-item-preview { display: flex; align-items: center; gap: 10px; margin: 0 0 15px; padding: 9px; border: 1px solid #ebeee7; border-radius: 9px; background: #fbfcf9; }
 .claim-preview-art { width: 48px; height: 48px; display: grid; place-items: center; flex: 0 0 auto; overflow: hidden; border-radius: 8px; font-size: 25px; }
 .claim-preview-art img { width: 100%; height: 100%; object-fit: cover; }
@@ -427,6 +441,36 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
 .claim-item-preview > span:last-child > span { display: flex; align-items: center; gap: 4px; color: #909a91; font-size: 8px; }
 .claim-safety-copy { display: flex; align-items: flex-start; gap: 7px; padding: 9px 10px; border-radius: 7px; color: #81917e; background: #f2f6ed; font-size: 8px; line-height: 1.55; }
 .claim-safety-copy svg { flex: 0 0 auto; color: #78936c; }
+.claim-review-item { display: flex; align-items: center; gap: 10px; margin: 0 0 14px; padding: 9px; border: 1px solid #ebeee7; border-radius: 9px; background: #fbfcf9; }
+.claim-review-item > span:last-child { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.claim-review-item small { color: #97a294; font-size: 7px; font-weight: 700; letter-spacing: .8px; }
+.claim-review-item strong { overflow: hidden; color: #3c4c3f; font-size: 10px; text-overflow: ellipsis; white-space: nowrap; }
+.claim-review-item > span:last-child > span { display: flex; align-items: center; gap: 4px; color: #909a91; font-size: 8px; }
+.claim-review-item > span:last-child > span svg { flex: 0 0 auto; }
+.claim-evidence-comparison { padding: 13px; border: 1px solid #e9ede4; border-radius: 10px; background: #fbfcf9; }
+.claim-evidence-grid { display: grid; grid-template-columns: minmax(0,1fr) 94px minmax(0,1fr); align-items: stretch; gap: 8px; margin-top: 10px; }
+.claim-evidence-copy { min-width: 0; padding: 10px; border: 1px solid #e9ede4; border-radius: 8px; background: #fff; }
+.claim-evidence-copy > small { display: block; margin-bottom: 7px; color: #9aa49b; font-size: 7px; font-weight: 800; letter-spacing: .5px; line-height: 1.4; }
+.claim-evidence-copy blockquote { margin: 0; color: #4f6254; font-size: 9px; line-height: 1.6; overflow-wrap: anywhere; }
+.claim-private-clue { background: #f8faf3; }
+.claim-private-clue blockquote { color: #617052; }
+.claim-private-clue > p { margin: 0; color: #98a198; font-size: 8px; line-height: 1.5; }
+.claim-overlap { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; padding: 8px 4px; border-radius: 8px; color: #7c8b68; background: #f1f5e9; text-align: center; }
+.claim-overlap > small { color: #9aa58b; font-size: 6px; font-weight: 800; letter-spacing: .45px; }
+.claim-overlap > strong { color: #60764d; font-family: Manrope, sans-serif; font-size: 17px; }
+.claim-overlap > span { color: #829071; font-size: 7px; line-height: 1.35; }
+.claim-review-guidance { margin: 10px 0 0; color: #909a91; font-size: 8px; line-height: 1.55; }
+.claim-demo-banner { display: flex; align-items: flex-start; gap: 8px; margin-top: 12px; padding: 10px; border: 1px solid #eee4cc; border-radius: 8px; color: #907b4c; background: #fbf7ec; }
+.claim-demo-banner > svg { flex: 0 0 auto; margin-top: 1px; }
+.claim-demo-banner > span { display: flex; flex-direction: column; gap: 3px; }
+.claim-demo-banner strong { font-size: 8px; }
+.claim-demo-banner small { color: #978964; font-size: 7px; line-height: 1.45; }
+.claim-review-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }
+.claim-review-actions .button { min-height: 36px; font-size: 9px; }
+.button-reject { border-color: #ecd9d1; color: #956b5f; background: #fff8f5; }
+.button-reject:hover { border-color: #dfc0b5; background: #fbefea; }
+.claim-review-final { display: flex; align-items: center; gap: 8px; margin-top: 12px; }
+.claim-review-final > span:last-child { color: #929d95; font-size: 8px; }
 
 .detail-modal { width: min(100%, 590px); padding: 0; overflow: hidden auto; }
 .detail-modal > .item-art { height: 190px; }
@@ -619,7 +663,14 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
   .my-report-end { gap: 4px; }
   .my-report-end .match-badge { font-size: 6px; }
   .claim-status { padding: 5px; font-size: 7px; }
+  .incoming-claim-row { gap: 6px; }
+  .incoming-claim-action { font-size: 7px; }
   .claims-empty { align-items: flex-start; flex-direction: column; }
+  .claim-evidence-grid { grid-template-columns: 1fr; }
+  .claim-overlap { flex-direction: row; justify-content: flex-start; gap: 7px; padding: 7px 9px; }
+  .claim-overlap > strong { font-size: 14px; }
+  .claim-review-actions { flex-direction: column-reverse; }
+  .claim-review-actions .button { width: 100%; justify-content: center; }
   .workflow-chip { padding: 7px; font-size: 7px; }
   .workflow-explainer { gap: 9px; padding: 12px; }
   .workflow-mark { width: 31px; height: 31px; }
