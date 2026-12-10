@@ -1,0 +1,697 @@
+import { useEffect, useMemo, useState, type FormEvent, type KeyboardEvent, type ReactNode } from 'react';
+import {
+  Activity, ArrowRight, ArrowUpRight, Bell, CalendarDays, Check, CheckCircle2, ChevronDown,
+  ChevronRight, Clock3, Compass, Crosshair, Database, FileText, HeartHandshake, Inbox, Info,
+  MapPin, Menu, Plus, Search, ShieldCheck, Sparkles, Upload, X, Zap,
+} from 'lucide-react';
+import { runTriage } from './lib/agents';
+import { clueSimilarity, confidenceLabel, findMatches, getConfidenceTier } from './lib/matching';
+import { currentReporterId, repository } from './lib/repository';
+import type { AgentRun, AppData, ClaimStatus, ItemMatch, ItemReport, ItemType, OwnershipClaim } from './lib/types';
+
+type View = 'overview' | 'browse' | 'reports' | 'activity';
+type FeedFilter = 'all' | 'lost' | 'found';
+
+const CATEGORY_OPTIONS = [
+  'Electronics', 'Bottles & drinkware', 'Wallets & cards', 'Bags & luggage',
+  'Clothing & accessories', 'Keys', 'Other',
+];
+
+function createId(prefix: string): string {
+  const random = globalThis.crypto?.randomUUID?.() ?? Math.random().toString(36).slice(2, 11);
+  return `${prefix}-${random}`;
+}
+
+function formatDate(date: string): string {
+  const parsed = new Date(`${date}T12:00:00`);
+  return Number.isNaN(parsed.getTime())
+    ? date
+    : new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'short' }).format(parsed);
+}
+
+function relativeTime(date: string): string {
+  const hours = Math.max(0, Math.floor((Date.now() - new Date(date).getTime()) / 3_600_000));
+  if (hours < 1) return 'Just now';
+  if (hours < 24) return `${hours}h ago`;
+  const days = Math.floor(hours / 24);
+  if (days === 1) return 'Yesterday';
+  if (days < 7) return `${days} days ago`;
+  return formatDate(date.slice(0, 10));
+}
+
+function greeting(): string {
+  const hour = new Date().getHours();
+  if (hour < 12) return 'Good morning';
+  if (hour < 17) return 'Good afternoon';
+  return 'Good evening';
+}
+
+function itemEmoji(item: ItemReport): string {
+  const text = `${item.title} ${item.category}`.toLowerCase();
+  if (/earbud|airpod|headphone/.test(text)) return '🎧';
+  if (/bottle|drinkware|flask/.test(text)) return '🥤';
+  if (/wallet|card/.test(text)) return '👛';
+  if (/bag|tote|backpack/.test(text)) return '👜';
+  if (/key/.test(text)) return '🔑';
+  if (/glass|spectacle/.test(text)) return '👓';
+  if (/laptop|computer/.test(text)) return '💻';
+  if (/phone|mobile/.test(text)) return '📱';
+  return '📦';
+}
+
+function artTone(item: ItemReport): string {
+  const text = `${item.title} ${item.category}`.toLowerCase();
+  if (/earbud|airpod|headphone|electronic/.test(text)) return 'tone-blue';
+  if (/bottle|drinkware|flask/.test(text)) return 'tone-green';
+  if (/wallet|card/.test(text)) return 'tone-coral';
+  if (/bag|tote/.test(text)) return 'tone-yellow';
+  if (/key/.test(text)) return 'tone-lilac';
+  if (/glass|spectacle/.test(text)) return 'tone-peach';
+  return 'tone-neutral';
+}
+
+function itemMatches(item: ItemReport, items: ItemReport[]): ItemMatch[] {
+  return findMatches(item, items);
+}
+
+type MatchPair = {
+  lost: ItemReport;
+  found: ItemReport;
+  score: number;
+  confidence: ItemMatch['confidence'];
+  reasons: string[];
+  cautions: string[];
+};
+
+function pairList(items: ItemReport[]): MatchPair[] {
+  return items
+    .filter((item) => item.type === 'lost' && item.status === 'open')
+    .map((lost) => {
+      const match = findMatches(lost, items).find((candidate) => candidate.item.type === 'found');
+      return match ? {
+        lost, found: match.item, score: match.score, confidence: match.confidence,
+        reasons: match.reasons, cautions: match.cautions,
+      } : null;
+    })
+    .filter((pair): pair is MatchPair => Boolean(pair))
+    .sort((a, b) => b.score - a.score);
+}
+
+function StatusPill({ type }: { type: ItemType }) {
+  return <span className={`status-pill status-${type}`}><span />{type === 'lost' ? 'Lost' : 'Found'}</span>;
+}
+
+function MatchBadge({ score }: { score: number }) {
+  const confidence = getConfidenceTier(score);
+  const label = confidenceLabel(confidence);
+  return <span className={`match-badge match-${confidence}`} title="Ranked using public item details only; this is not ownership proof."><Sparkles size={12} /><strong>{score}%</strong><span>{label}</span></span>;
+}
+
+function ItemArtwork({ item, compact = false }: { item: ItemReport; compact?: boolean }) {
+  return (
+    <div className={`item-art ${artTone(item)} ${compact ? 'art-compact' : ''}`}>
+      {item.photo ? (
+        <img className="item-photo" src={item.photo} alt={item.title} />
+      ) : (
+        <>
+          <div className="art-halo" />
+          <span className="item-emoji" aria-hidden="true">{itemEmoji(item)}</span>
+          <span className="art-spark art-spark-one">✦</span>
+          <span className="art-spark art-spark-two">✦</span>
+        </>
+      )}
+      <div className="art-topline"><StatusPill type={item.type} />{item.demo && <span className="sample-label">COMMUNITY SAMPLE</span>}</div>
+    </div>
+  );
+}
+
+function ItemCard({ item, items, onOpen }: { item: ItemReport; items: ItemReport[]; onOpen: (item: ItemReport) => void }) {
+  const match = itemMatches(item, items).at(0);
+  const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
+    if (event.key === 'Enter' || event.key === ' ') {
+      event.preventDefault();
+      onOpen(item);
+    }
+  };
+  return (
+    <article className="item-card" role="button" tabIndex={0} onClick={() => onOpen(item)} onKeyDown={onKeyDown} aria-label={`Open ${item.title}`}>
+      <ItemArtwork item={item} />
+      <div className="item-card-body">
+        <div className="item-card-kicker"><span>{item.category}</span>{match && <MatchBadge score={match.score} />}</div>
+        <h3>{item.title}</h3>
+        <p className="item-card-description">{item.description}</p>
+        <div className="item-card-meta">
+          <span><MapPin size={13} />{item.location}</span>
+          <span><Clock3 size={13} />{relativeTime(item.createdAt)}</span>
+        </div>
+      </div>
+    </article>
+  );
+}
+
+function Sidebar({ view, setView, onReport }: { view: View; setView: (view: View) => void; onReport: () => void }) {
+  const entries: { id: View; label: string; icon: typeof Compass }[] = [
+    { id: 'overview', label: 'Overview', icon: Compass },
+    { id: 'browse', label: 'Explore items', icon: Crosshair },
+    { id: 'reports', label: 'My reports', icon: FileText },
+    { id: 'activity', label: 'Agent activity', icon: Activity },
+  ];
+  return (
+    <aside className="sidebar">
+      <div className="sidebar-label">WORKSPACE</div>
+      <nav className="side-nav" aria-label="Main navigation">
+        {entries.map(({ id, label, icon: Icon }) => (
+          <button key={id} className={`nav-link ${view === id ? 'nav-active' : ''}`} onClick={() => setView(id)}>
+            <Icon size={18} strokeWidth={1.8} /><span>{label}</span>{id === 'activity' && <span className="nav-live-dot" />}
+          </button>
+        ))}
+      </nav>
+      <button className="sidebar-report" onClick={onReport}>
+        <span className="sidebar-report-icon"><Plus size={17} /></span>
+        <span><strong>New report</strong><small>Lost or found something?</small></span>
+        <ChevronRight size={16} />
+      </button>
+      <div className="sidebar-spacer" />
+      <div className="safe-handoff-card">
+        <div className="safe-card-icon"><ShieldCheck size={17} /></div>
+        <div><strong>Safe handoffs</strong><p>We never publish your private clues.</p></div>
+        <button className="quiet-icon" aria-label="About safe handoffs" title="Private details are only used to review a claim."><Info size={14} /></button>
+      </div>
+      <div className="sidebar-footnote"><span className="live-dot" /> HYDERABAD COMMUNITY <span>·</span> LOCAL DEMO</div>
+    </aside>
+  );
+}
+
+function TopBar({
+  search, onSearch, onSearchSubmit, onReport, mobileMenuOpen, onMenu,
+}: {
+  search: string; onSearch: (value: string) => void; onSearchSubmit: () => void;
+  onReport: () => void; mobileMenuOpen: boolean; onMenu: () => void;
+}) {
+  return (
+    <header className="topbar">
+      <div className="topbar-inner">
+        <button className="mobile-menu quiet-icon" onClick={onMenu} aria-label={mobileMenuOpen ? 'Close navigation' : 'Open navigation'}>
+          {mobileMenuOpen ? <X size={20} /> : <Menu size={20} />}
+        </button>
+        <button className="brand" onClick={() => onSearch('')} aria-label="Trace home">
+          <span className="brand-mark"><Crosshair size={21} strokeWidth={2.2} /></span>
+          <span className="brand-copy"><strong>trace<span>.</span></strong><small>LOST &amp; FOUND DETECTIVE</small></span>
+        </button>
+        <form className="top-search" onSubmit={(event) => { event.preventDefault(); onSearchSubmit(); }}>
+          <Search size={17} />
+          <input value={search} onChange={(event) => onSearch(event.target.value)} onFocus={() => {}} placeholder="Search an item, place, or clue..." aria-label="Search listings" />
+          <kbd>↵</kbd>
+        </form>
+        <div className="topbar-actions">
+          <div className="location-chip"><MapPin size={15} /><span>Hyderabad, IN</span><ChevronDown size={13} /></div>
+          <span className="topbar-divider" />
+          <button className="quiet-icon notification-button" aria-label="Notifications"><Bell size={18} /><i /></button>
+          <div className="avatar" aria-label="Local demo profile">D</div>
+          <button className="top-report-button" onClick={onReport}><Plus size={16} />New report</button>
+        </div>
+      </div>
+    </header>
+  );
+}
+
+function StatCard({ label, value, footnote, icon: Icon, tone }: { label: string; value: string | number; footnote: string; icon: typeof Inbox; tone: string }) {
+  return (
+    <div className="stat-card">
+      <div className={`stat-icon ${tone}`}><Icon size={17} /></div>
+      <div className="stat-value-row"><strong>{value}</strong><span>{label}</span></div>
+      <small>{footnote}</small>
+    </div>
+  );
+}
+
+function MatchRadar({
+  pairs, onOpen,
+}: {
+  pairs: ReturnType<typeof pairList>; onOpen: (item: ItemReport) => void;
+}) {
+  const clues = pairs.slice(0, 3);
+  return (
+    <section className="panel match-radar">
+      <div className="panel-heading">
+        <div><div className="eyebrow">THE MATCH RADAR</div><h2>Candidate clues</h2></div>
+        <span className="radar-pulse"><span />LIVE</span>
+      </div>
+      {clues.length ? (
+        <div className="radar-list">
+          {clues.map((pair) => (
+            <button className="radar-row" key={pair.lost.id} onClick={() => onOpen(pair.found)}>
+              <span className={`radar-thumb ${artTone(pair.found)}`}>{pair.found.photo ? <img src={pair.found.photo} alt="" /> : itemEmoji(pair.found)}</span>
+              <span className="radar-copy"><strong>{pair.found.title}</strong><small><MapPin size={11} />{pair.found.location}</small><span className="radar-reasons">{pair.reasons.slice(0, 2).join(' · ')}</span>{pair.cautions.length > 0 && <span className="radar-cautions">{pair.cautions[0]}</span>}</span>
+              <span className={`radar-confidence radar-${pair.confidence}`}><strong>{pair.score}%</strong><small>{confidenceLabel(pair.confidence)}</small></span>
+              <ChevronRight className="radar-arrow" size={15} />
+            </button>
+          ))}
+        </div>
+      ) : (
+        <div className="radar-empty"><Crosshair size={24} /><p>No compatible clues yet.</p><small>Report an item to start the search.</small></div>
+      )}
+      <div className="radar-note"><Sparkles size={14} /><span>Specific type and category lead the score, followed by brand, color, features, place, and date. Weak clues are not likely matches.</span></div>
+    </section>
+  );
+}
+
+function AgentMini({ run, onViewAll }: { run?: AgentRun; onViewAll: () => void }) {
+  const complete = run?.steps.filter((step) => step.status === 'complete').length ?? 0;
+  return (
+    <section className="panel agent-mini">
+      <div className="panel-heading">
+        <div><div className="eyebrow">YOUR DETECTIVE SQUAD</div><h2>Agent desk</h2></div>
+        <div className="agent-orbit"><Sparkles size={16} /></div>
+      </div>
+      {run ? (
+        <>
+          <div className="agent-current"><span className="agent-live-icon"><Zap size={15} fill="currentColor" /></span><span><small>LAST CASE ANALYZED</small><strong>{run.itemTitle}</strong></span><span className="agent-complete">{complete}/5</span></div>
+          <div className="agent-progress"><span style={{ width: `${(complete / 5) * 100}%` }} /></div>
+          <div className="agent-mini-steps">
+            {run.steps.slice(0, 3).map((step) => <div key={step.name}><Check size={12} /><span>{step.name.replace(' agent', '')}</span></div>)}
+          </div>
+        </>
+      ) : <p className="muted-copy">Your agents are ready when you are.</p>}
+      <button className="text-link" onClick={onViewAll}>See the full workflow <ArrowRight size={14} /></button>
+    </section>
+  );
+}
+
+function SafetyCard() {
+  return (
+    <div className="safety-note">
+      <div className="safety-icon"><HeartHandshake size={18} /></div>
+      <div><strong>Kindness is the best clue.</strong><p>Meet in a public place and keep sensitive details private until you can verify an owner.</p></div>
+    </div>
+  );
+}
+
+function EmptyState({ title, message, action, onAction }: { title: string; message: string; action: string; onAction: () => void }) {
+  return (
+    <div className="empty-state">
+      <div className="empty-icon"><Inbox size={23} /></div>
+      <h3>{title}</h3><p>{message}</p>
+      <button className="button button-primary button-small" onClick={onAction}><Plus size={15} />{action}</button>
+    </div>
+  );
+}
+
+function DashboardView({
+  data, feedItems, filter, onFilter, onOpen, onReport, onBrowse, onActivity,
+}: {
+  data: AppData; feedItems: ItemReport[]; filter: FeedFilter; onFilter: (filter: FeedFilter) => void;
+  onOpen: (item: ItemReport) => void; onReport: (type: ItemType) => void;
+  onBrowse: () => void; onActivity: () => void;
+}) {
+  const pairs = useMemo(() => pairList(data.items), [data.items]);
+  const strongPairs = pairs.filter((pair) => pair.confidence === 'strong').length;
+  const openCount = data.items.filter((item) => item.status === 'open').length;
+  const returnedCount = data.claims.filter((claim) => claim.status === 'returned').length;
+  const latestRun = data.agentRuns[0];
+  return (
+    <>
+      <div className="page-intro">
+        <div><div className="eyebrow eyebrow-with-dot"><span className="live-dot" />YOUR NEIGHBORHOOD, ON THE CASE</div><h1>{greeting()}, detective<span className="title-period">.</span></h1><p>Good things find their way home. Let’s help them along.</p></div>
+        <div className="intro-date"><CalendarDays size={15} />{new Intl.DateTimeFormat('en-IN', { weekday: 'short', day: 'numeric', month: 'short' }).format(new Date())}<span className="intro-date-separator">/</span> Hyderabad</div>
+      </div>
+
+      <section className="hero-card">
+        <div className="hero-copy">
+          <span className="hero-chip"><Sparkles size={13} /> THE NEIGHBORHOOD RECOVERY NETWORK</span>
+          <h2>Lost something?<br /><em>Let’s find its way home.</em></h2>
+          <p>One small report can bring a big piece of someone’s day back.</p>
+          <div className="hero-actions">
+            <button className="button button-lime" onClick={() => onReport('lost')}>I lost something <ArrowUpRight size={16} /></button>
+            <button className="hero-secondary" onClick={() => onReport('found')}>I found something <ArrowRight size={15} /></button>
+          </div>
+        </div>
+        <div className="hero-art" aria-hidden="true">
+          <div className="hero-orbit hero-orbit-outer" /><div className="hero-orbit hero-orbit-inner" />
+          <div className="hero-art-spark spark-a">✦</div><div className="hero-art-spark spark-b">✧</div>
+          <div className="hero-pin"><Crosshair size={48} strokeWidth={1.25} /><span className="hero-pin-dot" /></div>
+          <div className="hero-floating-note"><span className="mini-avatar">M</span><span><strong>Case connected</strong><small>Hitec City · just now</small></span><CheckCircle2 size={16} /></div>
+        </div>
+        <div className="hero-index">01 <span>—</span> COMMUNITY</div>
+      </section>
+
+      <section className="stats-grid" aria-label="Community activity">
+        <StatCard label="Open reports" value={openCount} footnote="In your neighborhood" icon={Inbox} tone="stat-mint" />
+        <StatCard label="Strong matches" value={strongPairs} footnote="Waiting for a closer look" icon={Crosshair} tone="stat-lime" />
+        <StatCard label="Items reunited" value={returnedCount} footnote="One happy ending at a time" icon={HeartHandshake} tone="stat-peach" />
+      </section>
+
+      <div className="dashboard-grid">
+        <section className="feed-section">
+          <div className="feed-heading">
+            <div><div className="eyebrow">THE LATEST CLUES</div><h2>Fresh from the neighborhood</h2></div>
+            <button className="view-all-link" onClick={onBrowse}>View all <ArrowRight size={14} /></button>
+          </div>
+          <div className="feed-toolbar">
+            <div className="filter-tabs" role="tablist" aria-label="Filter listings">
+              {(['all', 'lost', 'found'] as FeedFilter[]).map((option) => <button role="tab" aria-selected={filter === option} key={option} className={filter === option ? 'filter-active' : ''} onClick={() => onFilter(option)}>{option === 'all' ? 'All items' : option === 'lost' ? 'Lost' : 'Found'}{option === 'all' && <span>{data.items.length}</span>}</button>)}
+            </div>
+            <button className="sort-button" onClick={onBrowse}>Latest <ChevronDown size={14} /></button>
+          </div>
+          {feedItems.length ? <div className="item-grid">{feedItems.slice(0, 4).map((item) => <ItemCard key={item.id} item={item} items={data.items} onOpen={onOpen} />)}</div> : <EmptyState title="No clues on this trail" message="Try another filter, or be the first to post a report." action="Create a report" onAction={() => onReport('lost')} />}
+        </section>
+
+        <aside className="right-rail">
+          <MatchRadar pairs={pairs} onOpen={onOpen} />
+          <AgentMini run={latestRun} onViewAll={onActivity} />
+          <SafetyCard />
+          <div className="storage-footnote"><Database size={13} /><span>Local demo data</span><span className="storage-divider">·</span><span>Saved in this browser</span></div>
+        </aside>
+      </div>
+    </>
+  );
+}
+
+function BrowseView({
+  data, items, filter, onFilter, onOpen, onReport,
+}: {
+  data: AppData; items: ItemReport[]; filter: FeedFilter; onFilter: (filter: FeedFilter) => void;
+  onOpen: (item: ItemReport) => void; onReport: (type: ItemType) => void;
+}) {
+  return (
+    <>
+      <div className="page-intro page-intro-compact">
+        <div><div className="eyebrow eyebrow-with-dot"><span className="live-dot" />HYDERABAD COMMUNITY BOARD</div><h1>Explore the neighborhood<span className="title-period">.</span></h1><p>Every clue brings somebody a little closer to their stuff.</p></div>
+        <button className="button button-primary" onClick={() => onReport('lost')}><Plus size={16} />Post a report</button>
+      </div>
+      <div className="browse-insight"><div className="browse-insight-icon"><Crosshair size={20} /></div><div><strong>Every listing gets a detective squad.</strong><span>Reports are ranked by item details, location, and timing — then a person checks ownership.</span></div><span className="browse-count">{items.length}<small>LISTINGS</small></span></div>
+      <div className="browse-toolbar">
+        <div className="filter-tabs" role="tablist" aria-label="Filter listings">
+          {(['all', 'lost', 'found'] as FeedFilter[]).map((option) => <button role="tab" aria-selected={filter === option} key={option} className={filter === option ? 'filter-active' : ''} onClick={() => onFilter(option)}>{option === 'all' ? 'All items' : option === 'lost' ? 'Lost' : 'Found'}{option === 'all' && <span>{data.items.length}</span>}</button>)}
+        </div>
+        <span className="browse-results">Showing <strong>{items.length}</strong> reports</span>
+      </div>
+      {items.length ? <div className="item-grid item-grid-browse">{items.map((item) => <ItemCard key={item.id} item={item} items={data.items} onOpen={onOpen} />)}</div> : <EmptyState title="Nothing on this trail" message="Try a different search or filter. You can also add the first report." action="Create a report" onAction={() => onReport('lost')} />}
+      <div className="browse-safety"><ShieldCheck size={16} /><span>Keep unique identifying details private. They help us verify the right owner later.</span></div>
+    </>
+  );
+}
+
+function ClaimStatusTag({ status }: { status: ClaimStatus }) {
+  const labels: Record<ClaimStatus, string> = {
+    review: 'Needs review', promising: 'Evidence aligns', approved: 'Approved', returned: 'Reunited',
+  };
+  return <span className={`claim-status claim-${status}`}><span />{labels[status]}</span>;
+}
+
+function ReportsView({
+  data, onOpen, onReport,
+}: { data: AppData; onOpen: (item: ItemReport) => void; onReport: (type: ItemType) => void }) {
+  const mine = data.items.filter((item) => item.reporterId === currentReporterId).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  const claims = data.claims;
+  return (
+    <>
+      <div className="page-intro page-intro-compact">
+        <div><div className="eyebrow">YOUR CASE FILE</div><h1>My reports<span className="title-period">.</span></h1><p>Follow your reports and keep an eye on claim updates.</p></div>
+        <button className="button button-primary" onClick={() => onReport('lost')}><Plus size={16} />New report</button>
+      </div>
+      <div className="case-summary-grid">
+        <div className="case-summary"><span className="case-summary-icon"><FileText size={17} /></span><span><strong>{mine.length}</strong><small>Reports you've filed</small></span></div>
+        <div className="case-summary"><span className="case-summary-icon case-summary-lime"><HeartHandshake size={17} /></span><span><strong>{claims.length}</strong><small>Claims you've submitted</small></span></div>
+        <div className="case-summary"><span className="case-summary-icon case-summary-blue"><Sparkles size={17} /></span><span><strong>{data.agentRuns.filter((run) => mine.some((item) => item.id === run.itemId)).length}</strong><small>Agent reviews completed</small></span></div>
+      </div>
+      <section className="panel report-list-panel">
+        <div className="panel-heading"><div><div className="eyebrow">OPEN CASES</div><h2>Your neighborhood reports</h2></div><span className="case-count">{mine.length} total</span></div>
+        {mine.length ? <div className="my-report-list">{mine.map((item) => {
+          const best = itemMatches(item, data.items).at(0);
+          return <button className="my-report-row" key={item.id} onClick={() => onOpen(item)}><span className={`my-report-art ${artTone(item)}`}>{item.photo ? <img src={item.photo} alt="" /> : itemEmoji(item)}</span><span className="my-report-main"><span><StatusPill type={item.type} /><small>{item.category}</small></span><strong>{item.title}</strong><small><MapPin size={12} />{item.location} · reported {relativeTime(item.createdAt)}</small></span><span className="my-report-end">{best ? <MatchBadge score={best.score} /> : <span className="waiting-label"><Clock3 size={13} />Searching</span>}<ChevronRight size={17} /></span></button>;
+        })}</div> : <EmptyState title="Your case file is clear" message="File a lost or found report and your detective squad will get right on it." action="File your first report" onAction={() => onReport('lost')} />}
+      </section>
+      <section className="panel claims-panel">
+        <div className="panel-heading"><div><div className="eyebrow">CLAIM REVIEW</div><h2>Claims you've submitted</h2></div><ShieldCheck className="panel-heading-icon" size={20} /></div>
+        {claims.length ? <div className="claim-list">{claims.map((claim) => {
+          const item = data.items.find((candidate) => candidate.id === claim.itemId);
+          return <div className="claim-row" key={claim.id}><span className="claim-row-icon"><HeartHandshake size={16} /></span><span className="claim-row-main"><strong>{item?.title ?? 'Community item'}</strong><small>Submitted {relativeTime(claim.createdAt)}</small></span><ClaimStatusTag status={claim.status} /></div>;
+        })}</div> : <div className="claims-empty"><div><strong>No claims yet.</strong><span>Found something that looks like yours? Share one private clue to request a review.</span></div><span className="claims-empty-badge"><ShieldCheck size={17} /> PRIVATE BY DESIGN</span></div>}
+        <p className="review-disclaimer"><Info size={13} />An “Evidence aligns” status is a promising lead, not automatic proof. Arrange a safe, in-person handoff.</p>
+      </section>
+    </>
+  );
+}
+
+function ActivityView({ data, onOpenItem }: { data: AppData; onOpenItem: (item: ItemReport) => void }) {
+  const sortedRuns = [...data.agentRuns].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  return (
+    <>
+      <div className="page-intro page-intro-compact">
+        <div><div className="eyebrow eyebrow-with-dot"><span className="live-dot" />RULES-BASED MULTI-AGENT WORKFLOW</div><h1>Agent activity<span className="title-period">.</span></h1><p>Five specialist checks turn each report into better leads.</p></div>
+        <span className="workflow-chip"><span className="workflow-chip-dot" />{sortedRuns.length} case reviews</span>
+      </div>
+      <div className="workflow-explainer"><div className="workflow-mark"><Sparkles size={21} /></div><div><strong>Meet the detective squad</strong><p>These focused, transparent agents use listing text, category, time, and location to rank leads. They do not decide ownership, and no private clue is displayed in the public feed.</p></div></div>
+      <div className="workflow-legend">CASE WORKFLOW <span /><span className="legend-line" /></div>
+      {sortedRuns.length ? <div className="activity-list">{sortedRuns.map((run) => <AgentRunCard key={run.id} run={run} onOpen={() => { const item = data.items.find((candidate) => candidate.id === run.itemId); if (item) onOpenItem(item); }} />)}</div> : <EmptyState title="No investigations yet" message="File a report and the five-agent workflow will begin." action="Start a report" onAction={() => {}} />}
+      <div className="activity-footnote"><ShieldCheck size={15} /><span>Matching is assistive only. Every item return must be verified and agreed to by a person.</span></div>
+    </>
+  );
+}
+
+function AgentRunCard({ run, onOpen }: { run: AgentRun; onOpen: () => void }) {
+  const confidence = getConfidenceTier(run.confidence);
+  return (
+    <article className="activity-card">
+      <div className="activity-timeline"><span className="activity-node"><Sparkles size={14} /></span></div>
+      <div className="activity-card-content">
+        <div className="activity-card-head"><div><span className="eyebrow">CASE REVIEW · {relativeTime(run.createdAt).toUpperCase()}</span><h2>{run.itemTitle}</h2></div><button className="quiet-icon activity-open" aria-label={`Open ${run.itemTitle}`} onClick={onOpen}><ArrowUpRight size={17} /></button></div>
+        <div className="agent-steps-grid">{run.steps.map((step, index) => <div key={step.name} className={`agent-step ${step.status === 'attention' ? 'step-attention' : ''}`}><span className="step-index">0{index + 1}</span><span className="step-check">{step.status === 'complete' ? <Check size={12} /> : <Clock3 size={12} />}</span><span className="step-name">{step.name}</span><p>{step.description}</p></div>)}</div>
+        {run.confidence > 0 && <div className={`activity-match-result activity-${confidence}`}><span className="activity-result-label"><Crosshair size={14} /> TOP RANKED CLUE</span><span className="activity-result-copy"><strong>{run.confidence}% · {confidenceLabel(confidence)}</strong><small>{confidence === 'weak' ? 'Weak clue, not a likely match.' : 'Use this as a lead, never as ownership proof.'}</small>{run.matchReasons?.length ? <small className="activity-match-reasons">Why: {run.matchReasons.join(' · ')}</small> : null}{run.matchCautions?.length ? <small className="activity-match-cautions">Caution: {run.matchCautions.join(' · ')}</small> : null}</span><button onClick={onOpen}>Review case <ArrowRight size={13} /></button></div>}
+      </div>
+    </article>
+  );
+}
+
+interface ReportFormProps {
+  initialType: ItemType;
+  onClose: () => void;
+  onSubmit: (item: ItemReport) => void;
+}
+
+function ReportModal({ initialType, onClose, onSubmit }: ReportFormProps) {
+  const [type, setType] = useState<ItemType>(initialType);
+  const [title, setTitle] = useState('');
+  const [category, setCategory] = useState(CATEGORY_OPTIONS[0]);
+  const [description, setDescription] = useState('');
+  const [location, setLocation] = useState('');
+  const [occurredAt, setOccurredAt] = useState(new Date().toISOString().slice(0, 10));
+  const [proofClue, setProofClue] = useState('');
+  const [contactEmail, setContactEmail] = useState('');
+  const [photo, setPhoto] = useState<string | undefined>();
+  const [formError, setFormError] = useState('');
+  const [imageBusy, setImageBusy] = useState(false);
+
+  const handlePhoto = async (file?: File) => {
+    if (!file) return;
+    if (!file.type.startsWith('image/')) { setFormError('Please choose an image file.'); return; }
+    if (file.size > 15 * 1024 * 1024) { setFormError('That image is over 15 MB. Please choose a smaller photo.'); return; }
+    setFormError(''); setImageBusy(true);
+    try { setPhoto(await compressImage(file)); }
+    catch { setFormError('We could not read that image. Try a different file.'); }
+    finally { setImageBusy(false); }
+  };
+
+  const submit = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!title.trim() || !description.trim() || !location.trim()) { setFormError('Add the item name, a few details, and a location to continue.'); return; }
+    if (type === 'lost' && !proofClue.trim()) { setFormError('Add one private detail to help verify the real owner later.'); return; }
+    const item: ItemReport = {
+      id: createId('case'), type, title: title.trim(), category, description: description.trim(),
+      location: location.trim(), occurredAt, createdAt: new Date().toISOString(), photo,
+      proofClue: type === 'lost' ? proofClue.trim() : undefined,
+      contactEmail: contactEmail.trim() || undefined,
+      reporterId: currentReporterId, demo: false, status: 'open',
+    };
+    onSubmit(item);
+  };
+
+  return (
+    <ModalFrame onClose={onClose} className="report-modal">
+      <div className="modal-heading"><div><div className="eyebrow">ADD A CLUE TO THE BOARD</div><h2>{type === 'lost' ? 'Let’s get it back.' : 'Good catch, neighbor.'}</h2><p>A few details help our agents find the right lead.</p></div><button className="modal-close" onClick={onClose} aria-label="Close report form"><X size={19} /></button></div>
+      <div className="report-type-switch" role="tablist" aria-label="Report type"><button className={type === 'lost' ? 'report-type-active' : ''} onClick={() => setType('lost')}><span className="type-radio" />I lost something</button><button className={type === 'found' ? 'report-type-active' : ''} onClick={() => setType('found')}><span className="type-radio" />I found something</button></div>
+      <form className="report-form" onSubmit={submit}>
+        <div className="form-field"><label htmlFor="item-title">What is the item? <span>*</span></label><input id="item-title" maxLength={80} autoFocus placeholder="e.g. Black wireless earbuds case" value={title} onChange={(event) => setTitle(event.target.value)} required /></div>
+        <div className="form-row">
+          <div className="form-field"><label htmlFor="item-category">Category <span>*</span></label><div className="select-wrap"><select id="item-category" value={category} onChange={(event) => setCategory(event.target.value)}>{CATEGORY_OPTIONS.map((option) => <option key={option}>{option}</option>)}</select><ChevronDown size={15} /></div></div>
+          <div className="form-field"><label htmlFor="item-date">When? <span>*</span></label><input id="item-date" type="date" value={occurredAt} onChange={(event) => setOccurredAt(event.target.value)} required /></div>
+        </div>
+        <div className="form-field"><label htmlFor="item-description">Describe it <span>*</span><small>Color, brand, or anything you noticed</small></label><textarea id="item-description" rows={3} maxLength={450} placeholder="A forest green bottle with a sticker near the base..." value={description} onChange={(event) => setDescription(event.target.value)} required /></div>
+        <div className="form-field"><label htmlFor="item-location">Where was it {type === 'lost' ? 'last seen' : 'found'}? <span>*</span></label><div className="input-with-icon"><MapPin size={16} /><input id="item-location" maxLength={120} placeholder="e.g. T-Hub, Hitec City" value={location} onChange={(event) => setLocation(event.target.value)} required /></div></div>
+        <div className="form-field"><label>Photo <small>Optional, but it can make a big difference</small></label><label className={`upload-zone ${photo ? 'upload-has-photo' : ''}`}>
+          <input type="file" accept="image/*" onChange={(event) => { void handlePhoto(event.target.files?.[0]); event.currentTarget.value = ''; }} />
+          {photo ? <><img src={photo} alt="Item preview" /><span className="upload-change"><CheckCircle2 size={15} /> Photo ready — tap to replace</span></> : <><span className="upload-icon">{imageBusy ? <span className="tiny-spinner" /> : <Upload size={18} />}</span><span><strong>{imageBusy ? 'Preparing your photo…' : 'Add a photo'}</strong><small>JPG, PNG, WEBP · up to 15 MB</small></span><span className="upload-browse">Browse</span></>}
+        </label></div>
+        {type === 'lost' ? <div className="form-field private-field"><label htmlFor="proof-clue">Private ownership clue <span>*</span><small>Never shown publicly — only use it to verify a claim</small></label><div className="private-input"><ShieldCheck size={15} /><input id="proof-clue" maxLength={140} placeholder="A detail only you would know" value={proofClue} onChange={(event) => setProofClue(event.target.value)} required /></div></div> : <div className="form-field"><label htmlFor="contact-email">Contact email <small>Optional, for a safe handoff</small></label><input id="contact-email" type="email" maxLength={160} placeholder="you@example.com" value={contactEmail} onChange={(event) => setContactEmail(event.target.value)} /></div>}
+        {formError && <div className="form-error" role="alert"><Info size={15} />{formError}</div>}
+        <div className="form-privacy"><ShieldCheck size={15} /><span>{type === 'lost' ? 'Your private clue stays out of public listings and helps review ownership.' : 'Meet in a public place. Never share an address or sensitive personal details.'}</span></div>
+        <div className="modal-actions"><button type="button" className="button button-quiet" onClick={onClose}>Cancel</button><button type="submit" className="button button-primary" disabled={imageBusy}>{type === 'lost' ? 'Start the search' : 'Post found item'}<ArrowRight size={15} /></button></div>
+        <p className="local-note"><Database size={12} />Local demo: this report is saved in this browser.</p>
+      </form>
+    </ModalFrame>
+  );
+}
+
+function compressImage(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const objectUrl = URL.createObjectURL(file);
+    const image = new Image();
+    image.onload = () => {
+      const maxEdge = 1280;
+      const scale = Math.min(1, maxEdge / Math.max(image.naturalWidth, image.naturalHeight));
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
+      canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
+      const context = canvas.getContext('2d');
+      if (!context) { URL.revokeObjectURL(objectUrl); reject(new Error('Image canvas unavailable')); return; }
+      context.drawImage(image, 0, 0, canvas.width, canvas.height);
+      const result = canvas.toDataURL('image/jpeg', 0.76);
+      URL.revokeObjectURL(objectUrl);
+      resolve(result);
+    };
+    image.onerror = () => { URL.revokeObjectURL(objectUrl); reject(new Error('Image could not be decoded')); };
+    image.src = objectUrl;
+  });
+}
+
+function ModalFrame({ children, onClose, className = '' }: { children: ReactNode; onClose: () => void; className?: string }) {
+  return <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}><section className={`modal-panel ${className}`} role="dialog" aria-modal="true">{children}</section></div>;
+}
+
+function ClaimModal({ item, items, onClose, onSubmit }: {
+  item: ItemReport; items: ItemReport[]; onClose: () => void; onSubmit: (claim: OwnershipClaim) => void;
+}) {
+  const [details, setDetails] = useState('');
+  const [contactEmail, setContactEmail] = useState('');
+  const [error, setError] = useState('');
+  const submit = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (details.trim().length < 3) { setError('Share one specific detail that helps identify your item.'); return; }
+    const ownMatch = findMatches(item, items).find((match) => {
+      const fullCandidate = items.find((candidate) => candidate.id === match.item.id);
+      return fullCandidate?.type === 'lost' && fullCandidate.reporterId === currentReporterId;
+    });
+    const privateLostReport = ownMatch ? items.find((candidate) => candidate.id === ownMatch.item.id) : undefined;
+    const clueScore = privateLostReport?.proofClue ? clueSimilarity(details, privateLostReport.proofClue) : 0;
+    const status: ClaimStatus = ownMatch && clueScore >= 0.35 ? 'promising' : 'review';
+    onSubmit({
+      id: createId('claim'), itemId: item.id, createdAt: new Date().toISOString(),
+      details: details.trim(), contactEmail: contactEmail.trim() || undefined,
+      status, matchedLostItemId: ownMatch?.item.id,
+    });
+  };
+  return (
+    <ModalFrame onClose={onClose} className="claim-modal">
+      <div className="modal-heading"><div><div className="eyebrow">OWNERSHIP CHECK</div><h2>Is this one yours?</h2><p>Share a private detail that is not visible in the listing.</p></div><button className="modal-close" onClick={onClose} aria-label="Close claim form"><X size={19} /></button></div>
+      <div className="claim-item-preview"><span className={`claim-preview-art ${artTone(item)}`}>{item.photo ? <img src={item.photo} alt="" /> : itemEmoji(item)}</span><span><small>FOUND ITEM</small><strong>{item.title}</strong><span><MapPin size={12} />{item.location}</span></span></div>
+      <form className="report-form" onSubmit={submit}>
+        <div className="claim-safety-copy"><ShieldCheck size={17} /><span>For example: a small mark, a hidden sticker, or what was inside. This answer is kept private.</span></div>
+        <div className="form-field"><label htmlFor="claim-details">What detail can verify it is yours? <span>*</span></label><textarea id="claim-details" rows={3} maxLength={280} placeholder="A detail that you did not include in the public post..." value={details} onChange={(event) => setDetails(event.target.value)} required /></div>
+        <div className="form-field"><label htmlFor="claim-email">Contact email <small>Optional for this local demo</small></label><input id="claim-email" type="email" maxLength={160} placeholder="you@example.com" value={contactEmail} onChange={(event) => setContactEmail(event.target.value)} /></div>
+        {error && <div className="form-error" role="alert"><Info size={15} />{error}</div>}
+        <div className="form-privacy"><Info size={15} /><span>A promising match is not automatic proof. A person must agree to the handoff.</span></div>
+        <div className="modal-actions"><button type="button" className="button button-quiet" onClick={onClose}>Cancel</button><button type="submit" className="button button-primary">Submit private claim <ArrowRight size={15} /></button></div>
+        <p className="local-note"><Database size={12} />Claim details are stored only in this browser in demo mode.</p>
+      </form>
+    </ModalFrame>
+  );
+}
+
+function DetailModal({ item, items, claims, onClose, onOpen, onClaim }: {
+  item: ItemReport; items: ItemReport[]; claims: OwnershipClaim[];
+  onClose: () => void; onOpen: (item: ItemReport) => void; onClaim: (item: ItemReport) => void;
+}) {
+  const matches = itemMatches(item, items).slice(0, 3);
+  const ownClaim = claims.find((claim) => claim.itemId === item.id);
+  return (
+    <ModalFrame onClose={onClose} className="detail-modal">
+      <button className="modal-close detail-close" onClick={onClose} aria-label="Close item details"><X size={19} /></button>
+      <ItemArtwork item={item} />
+      <div className="detail-body">
+        <div className="detail-kicker"><StatusPill type={item.type} /><span>{item.category}</span><span>·</span><span>Posted {relativeTime(item.createdAt)}</span></div>
+        <h2>{item.title}</h2>
+        <p className="detail-description">{item.description}</p>
+        <div className="detail-facts"><span><MapPin size={15} /><span><small>{item.type === 'lost' ? 'LAST SEEN' : 'FOUND AT'}</small><strong>{item.location}</strong></span></span><span><CalendarDays size={15} /><span><small>WHEN</small><strong>{formatDate(item.occurredAt)}</strong></span></span></div>
+        {item.demo && <div className="detail-demo-note"><Info size={14} />Community sample listing to help you explore the demo.</div>}
+        {matches.length > 0 && <div className="detail-matches"><div className="eyebrow detail-match-heading">RELATED CLUES <span className="detail-match-count">{matches.length}</span><small>Ranked using public report details only; a weak clue is not a likely match.</small></div>{matches.map((match) => <button className="detail-match-row" key={match.item.id} onClick={() => onOpen(match.item)}><span className={`detail-match-thumb ${artTone(match.item)}`}>{match.item.photo ? <img src={match.item.photo} alt="" /> : itemEmoji(match.item)}</span><span className="detail-match-copy"><strong>{match.item.title}</strong><small><MapPin size={11} />{match.item.location}</small><span className="detail-match-reasons">{match.reasons.join(' · ')}</span>{match.cautions.length > 0 && <span className="detail-match-cautions">Caution: {match.cautions.join(' · ')}</span>}</span><MatchBadge score={match.score} /><ChevronRight size={14} /></button>)}</div>}
+        {ownClaim && <div className="claim-existing"><ClaimStatusTag status={ownClaim.status} /><span>Your private claim is on this browser.</span></div>}
+        {item.type === 'found' && !ownClaim && <button className="button button-primary detail-claim-button" onClick={() => onClaim(item)}><ShieldCheck size={16} />I think this is mine <ArrowRight size={15} /></button>}
+        {item.type === 'lost' && <div className="detail-private-note"><ShieldCheck size={16} /><span>Ownership clue is private. It is never shared on the public listing.</span></div>}
+      </div>
+    </ModalFrame>
+  );
+}
+
+function Toast({ message, onClose }: { message: string; onClose: () => void }) {
+  return <div className="toast" role="status"><span className="toast-check"><Check size={15} /></span><span>{message}</span><button className="quiet-icon" onClick={onClose} aria-label="Dismiss message"><X size={15} /></button></div>;
+}
+
+export default function App() {
+  const [data, setData] = useState<AppData>(() => repository.load());
+  const [view, setView] = useState<View>('overview');
+  const [filter, setFilter] = useState<FeedFilter>('all');
+  const [search, setSearch] = useState('');
+  const [reportType, setReportType] = useState<ItemType>('lost');
+  const [showReport, setShowReport] = useState(false);
+  const [selectedItem, setSelectedItem] = useState<ItemReport | null>(null);
+  const [claimTarget, setClaimTarget] = useState<ItemReport | null>(null);
+  const [toast, setToast] = useState('');
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+
+  useEffect(() => { repository.save(data); }, [data]);
+  useEffect(() => {
+    if (!toast) return;
+    const timer = window.setTimeout(() => setToast(''), 4500);
+    return () => window.clearTimeout(timer);
+  }, [toast]);
+
+  const filteredItems = useMemo(() => {
+    const query = search.trim().toLocaleLowerCase();
+    return [...data.items]
+      .filter((item) => filter === 'all' || item.type === filter)
+      .filter((item) => !query || `${item.title} ${item.category} ${item.description} ${item.location}`.toLocaleLowerCase().includes(query))
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  }, [data.items, filter, search]);
+  const dashboardItems = view === 'overview' ? filteredItems.slice(0, 4) : filteredItems;
+
+  const openReport = (type: ItemType) => { setReportType(type); setShowReport(true); setMobileMenuOpen(false); };
+  const changeView = (nextView: View) => { setView(nextView); setMobileMenuOpen(false); if (nextView !== 'browse') setSearch(''); };
+  const submitReport = (item: ItemReport) => {
+    const items = [item, ...data.items];
+    const run = runTriage(item, items);
+    setData((current) => ({ ...current, items: [item, ...current.items], agentRuns: [run, ...current.agentRuns] }));
+    setShowReport(false);
+    setView('overview');
+    setFilter('all');
+    setSearch('');
+    setToast(run.confidence >= 58 ? `Report posted — your agents found a ${run.confidence}% lead to review.` : 'Report posted — your five-agent squad is on the case.');
+  };
+  const submitClaim = (claim: OwnershipClaim) => {
+    setData((current) => ({ ...current, claims: [claim, ...current.claims] }));
+    setClaimTarget(null);
+    setSelectedItem(null);
+    setToast(claim.status === 'promising' ? 'Private claim received — evidence aligns. A person still needs to confirm the handoff.' : 'Private claim received — it is queued for a manual review.');
+  };
+  const handleSearchSubmit = () => { setView('browse'); setMobileMenuOpen(false); };
+
+  return (
+    <div className="app-shell">
+      <TopBar search={search} onSearch={setSearch} onSearchSubmit={handleSearchSubmit} onReport={() => openReport('lost')} mobileMenuOpen={mobileMenuOpen} onMenu={() => setMobileMenuOpen((open) => !open)} />
+      <div className="app-body">
+        <div className={`sidebar-wrap ${mobileMenuOpen ? 'sidebar-visible' : ''}`}><Sidebar view={view} setView={changeView} onReport={() => openReport('lost')} /></div>
+        <main className="main-content">
+          {view === 'overview' && <DashboardView data={data} feedItems={dashboardItems} filter={filter} onFilter={setFilter} onOpen={setSelectedItem} onReport={openReport} onBrowse={() => changeView('browse')} onActivity={() => changeView('activity')} />}
+          {view === 'browse' && <BrowseView data={data} items={filteredItems} filter={filter} onFilter={setFilter} onOpen={setSelectedItem} onReport={openReport} />}
+          {view === 'reports' && <ReportsView data={data} onOpen={setSelectedItem} onReport={openReport} />}
+          {view === 'activity' && <ActivityView data={data} onOpenItem={setSelectedItem} />}
+          <footer className="page-footer"><span>TRACE<span className="footer-period">.</span> · A little detective work, a lot of community.</span><span>LOCAL DEMO MODE <span className="live-dot" /></span></footer>
+        </main>
+      </div>
+      {showReport && <ReportModal initialType={reportType} onClose={() => setShowReport(false)} onSubmit={submitReport} />}
+      {selectedItem && !claimTarget && <DetailModal item={selectedItem} items={data.items} claims={data.claims} onClose={() => setSelectedItem(null)} onOpen={setSelectedItem} onClaim={(item) => { setSelectedItem(null); setClaimTarget(item); }} />}
+      {claimTarget && <ClaimModal item={claimTarget} items={data.items} onClose={() => setClaimTarget(null)} onSubmit={submitClaim} />}
+      {toast && <Toast message={toast} onClose={() => setToast('')} />}
+    </div>
+  );
+}
