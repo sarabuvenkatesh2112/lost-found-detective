@@ -1,0 +1,127 @@
+// @vitest-environment jsdom
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import App from './App';
+
+class MockImage {
+  naturalWidth = 480;
+  naturalHeight = 360;
+  onload: (() => void) | null = null;
+  onerror: (() => void) | null = null;
+
+  set src(_value: string) {
+    queueMicrotask(() => this.onload?.());
+  }
+}
+
+beforeEach(() => {
+  localStorage.clear();
+  vi.stubGlobal('Image', MockImage);
+  Object.defineProperty(URL, 'createObjectURL', { configurable: true, value: vi.fn(() => 'blob:trace-test-image') });
+  Object.defineProperty(URL, 'revokeObjectURL', { configurable: true, value: vi.fn() });
+  Object.defineProperty(HTMLCanvasElement.prototype, 'getContext', {
+    configurable: true,
+    value: vi.fn(() => ({ drawImage: vi.fn() })),
+  });
+  Object.defineProperty(HTMLCanvasElement.prototype, 'toDataURL', {
+    configurable: true,
+    value: vi.fn(() => 'data:image/jpeg;base64,dGVzdA=='),
+  });
+});
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+  localStorage.clear();
+});
+
+describe('Trace MVP flows', () => {
+  it('loads neighborhood sample reports and filters the browse board', async () => {
+    const user = userEvent.setup();
+    render(<App />);
+
+    expect(screen.getByRole('heading', { name: /good (morning|afternoon|evening), detective/i })).toBeTruthy();
+    expect(screen.getAllByText('Black wireless earbuds case').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('Green Hydro Flask bottle').length).toBeGreaterThan(0);
+
+    await user.click(screen.getByRole('button', { name: 'Explore items' }));
+    const foundTab = screen.getByRole('tab', { name: /^found$/i });
+    await user.click(foundTab);
+    expect(foundTab.getAttribute('aria-selected')).toBe('true');
+    expect(screen.getAllByText('Black wireless earbuds case').length).toBeGreaterThan(0);
+    expect(screen.queryByText('Black AirPods Pro case')).toBeNull();
+
+    await user.click(screen.getByRole('tab', { name: /all items/i }));
+    const search = screen.getByRole('textbox', { name: 'Search listings' });
+    await user.type(search, 'wallet');
+    fireEvent.submit(search.closest('form')!);
+    expect(screen.getByText('Brown leather wallet')).toBeTruthy();
+    expect(screen.queryByText('Canvas tote bag')).toBeNull();
+  });
+
+  it('posts a found report without requiring a lost-owner clue and keeps contact private', async () => {
+    const user = userEvent.setup();
+    render(<App />);
+
+    await user.click(screen.getByRole('button', { name: /i found something/i }));
+    const dialog = screen.getByRole('dialog');
+    await user.type(within(dialog).getByLabelText(/what is the item/i), 'Navy umbrella');
+    await user.type(within(dialog).getByLabelText(/describe it/i), 'Compact navy umbrella with a wooden handle.');
+    await user.type(within(dialog).getByLabelText(/where was it found/i), 'Cafe near Jubilee Hills Check Post');
+    await user.type(within(dialog).getByLabelText(/contact email/i), 'finder@example.test');
+    expect(within(dialog).queryByLabelText(/private ownership clue/i)).toBeNull();
+
+    await user.click(within(dialog).getByRole('button', { name: /post found item/i }));
+    await waitFor(() => {
+      const saved = JSON.parse(localStorage.getItem('trace-demo-store-v1') ?? '{}') as { items: { title: string; type: string; contactEmail?: string; proofClue?: string }[] };
+      const report = saved.items.find((item) => item.title === 'Navy umbrella');
+      expect(report?.type).toBe('found');
+      expect(report?.contactEmail).toBe('finder@example.test');
+      expect(report?.proofClue).toBeUndefined();
+    });
+    expect(screen.queryByText('finder@example.test')).toBeNull();
+  });
+
+  it('accepts a photo, posts a lost report, ranks a match, and submits private ownership evidence', async () => {
+    const user = userEvent.setup();
+    render(<App />);
+
+    await user.click(screen.getByRole('button', { name: /i lost something/i }));
+    const dialog = screen.getByRole('dialog');
+    await user.type(within(dialog).getByLabelText(/what is the item/i), 'Black AirPods Pro case');
+    await user.type(within(dialog).getByLabelText(/describe it/i), 'Matte black charging case with the left earbud and a little blue star sticker inside the lid.');
+    await user.type(within(dialog).getByLabelText(/where was it last seen/i), 'T-Hub, Hitec City');
+    await user.type(within(dialog).getByLabelText(/private ownership clue/i), 'Blue star sticker inside the lid');
+
+    const upload = dialog.querySelector<HTMLInputElement>('input[type="file"]');
+    expect(upload).not.toBeNull();
+    await user.upload(upload!, new File(['photo'], 'earbuds.png', { type: 'image/png' }));
+    expect(await within(dialog).findByAltText('Item preview')).toBeTruthy();
+
+    await user.click(within(dialog).getByRole('button', { name: /start the search/i }));
+    await waitFor(() => {
+      const saved = JSON.parse(localStorage.getItem('trace-demo-store-v1') ?? '{}') as { items: { title: string; photo?: string }[]; agentRuns: unknown[] };
+      expect(saved.items.some((item) => item.title === 'Black AirPods Pro case' && item.photo?.startsWith('data:image/jpeg'))).toBe(true);
+      expect(saved.agentRuns.length).toBeGreaterThan(3);
+    });
+    expect(await screen.findByText(/agents found a \d+% lead/i)).toBeTruthy();
+
+    await user.click(screen.getByRole('button', { name: 'Explore items' }));
+    await user.click(screen.getByRole('button', { name: /open black wireless earbuds case/i }));
+    await user.click(screen.getByRole('button', { name: /i think this is mine/i }));
+    const claimDialog = screen.getByRole('dialog');
+    await user.type(within(claimDialog).getByLabelText(/what detail can verify it is yours/i), 'Blue star sticker inside the lid');
+    await user.click(within(claimDialog).getByRole('button', { name: /submit private claim/i }));
+    expect(await screen.findByText(/evidence aligns/i)).toBeTruthy();
+
+    await user.click(screen.getByRole('button', { name: 'My reports' }));
+    expect(screen.getByText('Black AirPods Pro case')).toBeTruthy();
+    expect(screen.getByText('Evidence aligns')).toBeTruthy();
+
+    await user.click(screen.getByRole('button', { name: 'Agent activity' }));
+    for (const label of ['Intake agent', 'Visual cues agent', 'Context agent', 'Match agent', 'Ownership agent']) {
+      expect(screen.getAllByText(label).length).toBeGreaterThan(0);
+    }
+  });
+});
