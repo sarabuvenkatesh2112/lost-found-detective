@@ -1,4 +1,4 @@
-import { findMatches } from './matching';
+import { confidenceLabel, findMatches } from './matching';
 import type { AgentRun, ItemReport } from './types';
 
 /** A deterministic specialist workflow for the MVP. No external AI or private data leaves this browser. */
@@ -27,9 +27,9 @@ export function runTriage(item: ItemReport, items: ItemReport[]): AgentRun {
     {
       name: 'Match agent',
       description: best
-        ? `${matches.length} candidate${matches.length === 1 ? '' : 's'} ranked; strongest is “${best.item.title}” at ${best.score}%.`
-        : 'No strong opposite-side report yet. The listing stays on the neighborhood watchlist.',
-      status: best && best.score >= 58 ? 'complete' : 'attention',
+        ? `${matches.length} candidate${matches.length === 1 ? '' : 's'} ranked; top clue is “${best.item.title}” — ${confidenceLabel(best.confidence).toLocaleLowerCase()} at ${best.score}%.`
+        : 'No compatible opposite-side report yet. The listing stays on the neighborhood watchlist.',
+      status: best && best.confidence !== 'weak' ? 'complete' : 'attention',
     },
     {
       name: 'Ownership agent',
@@ -47,6 +47,8 @@ export function runTriage(item: ItemReport, items: ItemReport[]): AgentRun {
     createdAt: new Date().toISOString(),
     confidence: best?.score ?? 0,
     matchId: best?.item.id,
+    matchReasons: best?.reasons,
+    matchCautions: best?.cautions,
     steps,
   };
 }

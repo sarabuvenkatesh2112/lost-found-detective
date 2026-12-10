@@ -5,7 +5,7 @@ import {
   MapPin, Menu, Plus, Search, ShieldCheck, Sparkles, Upload, X, Zap,
 } from 'lucide-react';
 import { runTriage } from './lib/agents';
-import { clueSimilarity, findMatches } from './lib/matching';
+import { clueSimilarity, confidenceLabel, findMatches, getConfidenceTier } from './lib/matching';
 import { currentReporterId, repository } from './lib/repository';
 import type { AgentRun, AppData, ClaimStatus, ItemMatch, ItemReport, ItemType, OwnershipClaim } from './lib/types';
 
@@ -71,17 +71,29 @@ function artTone(item: ItemReport): string {
 }
 
 function itemMatches(item: ItemReport, items: ItemReport[]): ItemMatch[] {
-  return findMatches(item, items).filter((match) => match.score >= 35);
+  return findMatches(item, items);
 }
 
-function pairList(items: ItemReport[]): { lost: ItemReport; found: ItemReport; score: number; reasons: string[] }[] {
+type MatchPair = {
+  lost: ItemReport;
+  found: ItemReport;
+  score: number;
+  confidence: ItemMatch['confidence'];
+  reasons: string[];
+  cautions: string[];
+};
+
+function pairList(items: ItemReport[]): MatchPair[] {
   return items
     .filter((item) => item.type === 'lost' && item.status === 'open')
     .map((lost) => {
       const match = findMatches(lost, items).find((candidate) => candidate.item.type === 'found');
-      return match ? { lost, found: match.item, score: match.score, reasons: match.reasons } : null;
+      return match ? {
+        lost, found: match.item, score: match.score, confidence: match.confidence,
+        reasons: match.reasons, cautions: match.cautions,
+      } : null;
     })
-    .filter((pair): pair is { lost: ItemReport; found: ItemReport; score: number; reasons: string[] } => Boolean(pair))
+    .filter((pair): pair is MatchPair => Boolean(pair))
     .sort((a, b) => b.score - a.score);
 }
 
@@ -90,8 +102,9 @@ function StatusPill({ type }: { type: ItemType }) {
 }
 
 function MatchBadge({ score }: { score: number }) {
-  const high = score >= 68;
-  return <span className={`match-badge ${high ? 'match-high' : ''}`}><Sparkles size={12} />{score}% match</span>;
+  const confidence = getConfidenceTier(score);
+  const label = confidenceLabel(confidence);
+  return <span className={`match-badge match-${confidence}`} title="Ranked using public item details only; this is not ownership proof."><Sparkles size={12} /><strong>{score}%</strong><span>{label}</span></span>;
 }
 
 function ItemArtwork({ item, compact = false }: { item: ItemReport; compact?: boolean }) {
@@ -124,7 +137,7 @@ function ItemCard({ item, items, onOpen }: { item: ItemReport; items: ItemReport
     <article className="item-card" role="button" tabIndex={0} onClick={() => onOpen(item)} onKeyDown={onKeyDown} aria-label={`Open ${item.title}`}>
       <ItemArtwork item={item} />
       <div className="item-card-body">
-        <div className="item-card-kicker"><span>{item.category}</span>{match && match.score >= 58 && <MatchBadge score={match.score} />}</div>
+        <div className="item-card-kicker"><span>{item.category}</span>{match && <MatchBadge score={match.score} />}</div>
         <h3>{item.title}</h3>
         <p className="item-card-description">{item.description}</p>
         <div className="item-card-meta">
@@ -217,28 +230,28 @@ function MatchRadar({
 }: {
   pairs: ReturnType<typeof pairList>; onOpen: (item: ItemReport) => void;
 }) {
-  const strong = pairs.filter((pair) => pair.score >= 48).slice(0, 3);
+  const clues = pairs.slice(0, 3);
   return (
     <section className="panel match-radar">
       <div className="panel-heading">
-        <div><div className="eyebrow">THE MATCH RADAR</div><h2>Could be yours</h2></div>
+        <div><div className="eyebrow">THE MATCH RADAR</div><h2>Candidate clues</h2></div>
         <span className="radar-pulse"><span />LIVE</span>
       </div>
-      {strong.length ? (
+      {clues.length ? (
         <div className="radar-list">
-          {strong.map((pair) => (
+          {clues.map((pair) => (
             <button className="radar-row" key={pair.lost.id} onClick={() => onOpen(pair.found)}>
               <span className={`radar-thumb ${artTone(pair.found)}`}>{pair.found.photo ? <img src={pair.found.photo} alt="" /> : itemEmoji(pair.found)}</span>
-              <span className="radar-copy"><strong>{pair.found.title}</strong><small><MapPin size={11} />{pair.found.location}</small></span>
-              <span className="radar-score">{pair.score}%</span>
+              <span className="radar-copy"><strong>{pair.found.title}</strong><small><MapPin size={11} />{pair.found.location}</small><span className="radar-reasons">{pair.reasons.slice(0, 2).join(' · ')}</span>{pair.cautions.length > 0 && <span className="radar-cautions">{pair.cautions[0]}</span>}</span>
+              <span className={`radar-confidence radar-${pair.confidence}`}><strong>{pair.score}%</strong><small>{confidenceLabel(pair.confidence)}</small></span>
               <ChevronRight className="radar-arrow" size={15} />
             </button>
           ))}
         </div>
       ) : (
-        <div className="radar-empty"><Crosshair size={24} /><p>No close matches yet.</p><small>Report an item to start the search.</small></div>
+        <div className="radar-empty"><Crosshair size={24} /><p>No compatible clues yet.</p><small>Report an item to start the search.</small></div>
       )}
-      <div className="radar-note"><Sparkles size={14} /><span>Ranked by item clues, place, and time. A person verifies every handoff.</span></div>
+      <div className="radar-note"><Sparkles size={14} /><span>Specific type and category lead the score, followed by brand, color, features, place, and date. Weak clues are not likely matches.</span></div>
     </section>
   );
 }
@@ -292,7 +305,7 @@ function DashboardView({
   onBrowse: () => void; onActivity: () => void;
 }) {
   const pairs = useMemo(() => pairList(data.items), [data.items]);
-  const strongPairs = pairs.filter((pair) => pair.score >= 58).length;
+  const strongPairs = pairs.filter((pair) => pair.confidence === 'strong').length;
   const openCount = data.items.filter((item) => item.status === 'open').length;
   const returnedCount = data.claims.filter((claim) => claim.status === 'returned').length;
   const latestRun = data.agentRuns[0];
@@ -405,7 +418,7 @@ function ReportsView({
       <section className="panel report-list-panel">
         <div className="panel-heading"><div><div className="eyebrow">OPEN CASES</div><h2>Your neighborhood reports</h2></div><span className="case-count">{mine.length} total</span></div>
         {mine.length ? <div className="my-report-list">{mine.map((item) => {
-          const best = itemMatches(item, data.items).find((match) => match.score >= 35);
+          const best = itemMatches(item, data.items).at(0);
           return <button className="my-report-row" key={item.id} onClick={() => onOpen(item)}><span className={`my-report-art ${artTone(item)}`}>{item.photo ? <img src={item.photo} alt="" /> : itemEmoji(item)}</span><span className="my-report-main"><span><StatusPill type={item.type} /><small>{item.category}</small></span><strong>{item.title}</strong><small><MapPin size={12} />{item.location} · reported {relativeTime(item.createdAt)}</small></span><span className="my-report-end">{best ? <MatchBadge score={best.score} /> : <span className="waiting-label"><Clock3 size={13} />Searching</span>}<ChevronRight size={17} /></span></button>;
         })}</div> : <EmptyState title="Your case file is clear" message="File a lost or found report and your detective squad will get right on it." action="File your first report" onAction={() => onReport('lost')} />}
       </section>
@@ -438,13 +451,14 @@ function ActivityView({ data, onOpenItem }: { data: AppData; onOpenItem: (item: 
 }
 
 function AgentRunCard({ run, onOpen }: { run: AgentRun; onOpen: () => void }) {
+  const confidence = getConfidenceTier(run.confidence);
   return (
     <article className="activity-card">
       <div className="activity-timeline"><span className="activity-node"><Sparkles size={14} /></span></div>
       <div className="activity-card-content">
         <div className="activity-card-head"><div><span className="eyebrow">CASE REVIEW · {relativeTime(run.createdAt).toUpperCase()}</span><h2>{run.itemTitle}</h2></div><button className="quiet-icon activity-open" aria-label={`Open ${run.itemTitle}`} onClick={onOpen}><ArrowUpRight size={17} /></button></div>
         <div className="agent-steps-grid">{run.steps.map((step, index) => <div key={step.name} className={`agent-step ${step.status === 'attention' ? 'step-attention' : ''}`}><span className="step-index">0{index + 1}</span><span className="step-check">{step.status === 'complete' ? <Check size={12} /> : <Clock3 size={12} />}</span><span className="step-name">{step.name}</span><p>{step.description}</p></div>)}</div>
-        {run.confidence > 0 && <div className="activity-match-result"><span className="activity-result-label"><Crosshair size={14} /> TOP CANDIDATE</span><span>Ranked at <strong>{run.confidence}%</strong> confidence — use this as a lead, not proof.</span><button onClick={onOpen}>Review case <ArrowRight size={13} /></button></div>}
+        {run.confidence > 0 && <div className={`activity-match-result activity-${confidence}`}><span className="activity-result-label"><Crosshair size={14} /> TOP RANKED CLUE</span><span className="activity-result-copy"><strong>{run.confidence}% · {confidenceLabel(confidence)}</strong><small>{confidence === 'weak' ? 'Weak clue, not a likely match.' : 'Use this as a lead, never as ownership proof.'}</small>{run.matchReasons?.length ? <small className="activity-match-reasons">Why: {run.matchReasons.join(' · ')}</small> : null}{run.matchCautions?.length ? <small className="activity-match-cautions">Caution: {run.matchCautions.join(' · ')}</small> : null}</span><button onClick={onOpen}>Review case <ArrowRight size={13} /></button></div>}
       </div>
     </article>
   );
@@ -554,8 +568,12 @@ function ClaimModal({ item, items, onClose, onSubmit }: {
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (details.trim().length < 3) { setError('Share one specific detail that helps identify your item.'); return; }
-    const ownMatch = findMatches(item, items).find((match) => match.item.type === 'lost' && match.item.reporterId === currentReporterId);
-    const clueScore = ownMatch?.item.proofClue ? clueSimilarity(details, ownMatch.item.proofClue) : 0;
+    const ownMatch = findMatches(item, items).find((match) => {
+      const fullCandidate = items.find((candidate) => candidate.id === match.item.id);
+      return fullCandidate?.type === 'lost' && fullCandidate.reporterId === currentReporterId;
+    });
+    const privateLostReport = ownMatch ? items.find((candidate) => candidate.id === ownMatch.item.id) : undefined;
+    const clueScore = privateLostReport?.proofClue ? clueSimilarity(details, privateLostReport.proofClue) : 0;
     const status: ClaimStatus = ownMatch && clueScore >= 0.35 ? 'promising' : 'review';
     onSubmit({
       id: createId('claim'), itemId: item.id, createdAt: new Date().toISOString(),
@@ -596,7 +614,7 @@ function DetailModal({ item, items, claims, onClose, onOpen, onClaim }: {
         <p className="detail-description">{item.description}</p>
         <div className="detail-facts"><span><MapPin size={15} /><span><small>{item.type === 'lost' ? 'LAST SEEN' : 'FOUND AT'}</small><strong>{item.location}</strong></span></span><span><CalendarDays size={15} /><span><small>WHEN</small><strong>{formatDate(item.occurredAt)}</strong></span></span></div>
         {item.demo && <div className="detail-demo-note"><Info size={14} />Community sample listing to help you explore the demo.</div>}
-        {matches.length > 0 && <div className="detail-matches"><div className="eyebrow">RELATED CLUES <span className="detail-match-count">{matches.length}</span></div>{matches.map((match) => <button className="detail-match-row" key={match.item.id} onClick={() => onOpen(match.item)}><span className={`detail-match-thumb ${artTone(match.item)}`}>{match.item.photo ? <img src={match.item.photo} alt="" /> : itemEmoji(match.item)}</span><span><strong>{match.item.title}</strong><small><MapPin size={11} />{match.item.location}</small></span><MatchBadge score={match.score} /><ChevronRight size={14} /></button>)}</div>}
+        {matches.length > 0 && <div className="detail-matches"><div className="eyebrow detail-match-heading">RELATED CLUES <span className="detail-match-count">{matches.length}</span><small>Ranked using public report details only; a weak clue is not a likely match.</small></div>{matches.map((match) => <button className="detail-match-row" key={match.item.id} onClick={() => onOpen(match.item)}><span className={`detail-match-thumb ${artTone(match.item)}`}>{match.item.photo ? <img src={match.item.photo} alt="" /> : itemEmoji(match.item)}</span><span className="detail-match-copy"><strong>{match.item.title}</strong><small><MapPin size={11} />{match.item.location}</small><span className="detail-match-reasons">{match.reasons.join(' · ')}</span>{match.cautions.length > 0 && <span className="detail-match-cautions">Caution: {match.cautions.join(' · ')}</span>}</span><MatchBadge score={match.score} /><ChevronRight size={14} /></button>)}</div>}
         {ownClaim && <div className="claim-existing"><ClaimStatusTag status={ownClaim.status} /><span>Your private claim is on this browser.</span></div>}
         {item.type === 'found' && !ownClaim && <button className="button button-primary detail-claim-button" onClick={() => onClaim(item)}><ShieldCheck size={16} />I think this is mine <ArrowRight size={15} /></button>}
         {item.type === 'lost' && <div className="detail-private-note"><ShieldCheck size={16} /><span>Ownership clue is private. It is never shared on the public listing.</span></div>}

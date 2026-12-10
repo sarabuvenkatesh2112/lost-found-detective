@@ -1,6 +1,7 @@
 export type ItemType = 'lost' | 'found';
 export type ListingStatus = 'open' | 'resolved';
 export type ClaimStatus = 'review' | 'promising' | 'approved' | 'returned';
+export type MatchConfidence = 'strong' | 'possible' | 'weak';
 
 export interface ItemReport {
   id: string;
@@ -21,10 +22,15 @@ export interface ItemReport {
   status: ListingStatus;
 }
 
+export type PublicItemReport = Omit<ItemReport, 'proofClue' | 'contactEmail' | 'reporterId'>;
+
 export interface ItemMatch {
-  item: ItemReport;
+  /** Redacted candidate view: private clue, contact, and reporter identity are omitted. */
+  item: PublicItemReport;
   score: number;
+  confidence: MatchConfidence;
   reasons: string[];
+  cautions: string[];
 }
 
 export interface OwnershipClaim {
@@ -50,6 +56,8 @@ export interface AgentRun {
   createdAt: string;
   confidence: number;
   matchId?: string;
+  matchReasons?: string[];
+  matchCautions?: string[];
   steps: AgentStep[];
 }
 
