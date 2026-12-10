@@ -67,6 +67,7 @@ async function submitClaimAndOpenReview(user: ReturnType<typeof userEvent.setup>
   const claimDialog = screen.getByRole('dialog');
   await user.type(within(claimDialog).getByLabelText(/what detail can verify it is yours/i), answer);
   await user.click(within(claimDialog).getByRole('button', { name: /submit private claim/i }));
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   await user.click(screen.getByRole('button', { name: 'My reports' }));
   await user.click(screen.getByRole('button', { name: 'Review claim for HP wireless mouse' }));
   return screen.getByRole('dialog');
@@ -94,6 +95,12 @@ describe('Trace MVP flows', () => {
     fireEvent.submit(search.closest('form')!);
     expect(screen.getByText('Brown leather wallet')).toBeTruthy();
     expect(screen.queryByText('Canvas tote bag')).toBeNull();
+    const searchAction = screen.getByRole('button', { name: 'Search listings' });
+    expect(searchAction.classList.contains('glass-button')).toBe(true);
+    searchAction.focus();
+    expect(document.activeElement).toBe(searchAction);
+    await user.click(searchAction);
+    expect(screen.getByText('Brown leather wallet')).toBeTruthy();
   });
 
   it('posts a found report without requiring a lost-owner clue and keeps contact private', async () => {
@@ -108,7 +115,11 @@ describe('Trace MVP flows', () => {
     await user.type(within(dialog).getByLabelText(/contact email/i), 'finder@example.test');
     expect(within(dialog).queryByLabelText(/private ownership clue/i)).toBeNull();
 
-    await user.click(within(dialog).getByRole('button', { name: /post found item/i }));
+    const submitReportButton = within(dialog).getByRole('button', { name: /post found item/i });
+    expect(submitReportButton.classList.contains('glass-button--primary')).toBe(true);
+    await user.click(submitReportButton);
+    expect(submitReportButton.getAttribute('aria-busy')).toBe('true');
+    expect((submitReportButton as HTMLButtonElement).disabled).toBe(true);
     await waitFor(() => {
       const saved = JSON.parse(localStorage.getItem('trace-demo-store-v1') ?? '{}') as { items: { title: string; type: string; contactEmail?: string; proofClue?: string }[] };
       const report = saved.items.find((item) => item.title === 'Navy umbrella');
@@ -161,6 +172,19 @@ describe('Trace MVP flows', () => {
     }
   });
 
+  it('closes the report modal with Escape and restores keyboard focus to its opener', async () => {
+    const user = userEvent.setup();
+    render(<App />);
+    const reportButton = screen.getByRole('button', { name: /i lost something/i });
+    await user.click(reportButton);
+    const dialog = screen.getByRole('dialog');
+    expect(document.activeElement).toBe(within(dialog).getByLabelText(/what is the item/i));
+
+    fireEvent.keyDown(document, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(document.activeElement).toBe(reportButton);
+  });
+
   it('lets the found-item reporter approve a claim and immediately shows Verified to the claimant', async () => {
     const user = userEvent.setup();
     const { found, lost } = seedClaimReviewData();
@@ -176,7 +200,11 @@ describe('Trace MVP flows', () => {
     const beforeDecision = JSON.parse(localStorage.getItem('trace-demo-store-v1') ?? '{}') as { claims: { status: string }[] };
     expect(beforeDecision.claims[0]?.status).toBe('promising');
 
-    await user.click(within(reviewDialog).getByRole('button', { name: 'Approve Claim' }));
+    const approveButton = within(reviewDialog).getByRole('button', { name: 'Approve Claim' });
+    expect(approveButton.classList.contains('glass-button--primary')).toBe(true);
+    await user.click(approveButton);
+    expect(approveButton.getAttribute('aria-busy')).toBe('true');
+    expect((approveButton as HTMLButtonElement).disabled).toBe(true);
     expect(await screen.findAllByText('Verified')).toHaveLength(2);
     await waitFor(() => {
       const saved = JSON.parse(localStorage.getItem('trace-demo-store-v1') ?? '{}') as { claims: { status: string }[] };
@@ -204,7 +232,11 @@ describe('Trace MVP flows', () => {
     expect(beforeDecision.claims[0]?.status).toBe('review');
     expect(beforeDecision.claims[0]?.status).not.toBe('verified');
 
-    await user.click(within(reviewDialog).getByRole('button', { name: 'Reject Claim' }));
+    const rejectButton = within(reviewDialog).getByRole('button', { name: 'Reject Claim' });
+    expect(rejectButton.classList.contains('glass-button--danger')).toBe(true);
+    await user.click(rejectButton);
+    expect(rejectButton.getAttribute('aria-busy')).toBe('true');
+    expect((rejectButton as HTMLButtonElement).disabled).toBe(true);
     expect(await screen.findAllByText('Rejected')).toHaveLength(2);
     await waitFor(() => {
       const saved = JSON.parse(localStorage.getItem('trace-demo-store-v1') ?? '{}') as { claims: { status: string }[] };
