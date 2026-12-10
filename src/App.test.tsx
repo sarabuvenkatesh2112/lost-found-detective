@@ -59,6 +59,17 @@ function seedClaimReviewData() {
   return { found, lost };
 }
 
+function seedReportOnlyData() {
+  const found: ItemReport = {
+    id: 'single-found-bottle', type: 'found', title: 'Sage water bottle', category: 'Bottles & drinkware',
+    description: 'A sage-green bottle with a small silver dent near the base.',
+    location: 'Central Library, Hyderabad', occurredAt: '2026-12-10', createdAt: '2026-12-10T05:00:00.000Z',
+    reporterId: currentReporterId, status: 'open',
+  };
+  const data: AppData = { items: [found], claims: [], agentRuns: [] };
+  localStorage.setItem('trace-demo-store-v1', JSON.stringify(data));
+}
+
 async function submitClaimAndOpenReview(user: ReturnType<typeof userEvent.setup>, answer: string) {
   render(<App />);
   await user.click(screen.getByRole('button', { name: 'Explore items' }));
@@ -81,6 +92,7 @@ describe('Trace MVP flows', () => {
     expect(screen.getByRole('heading', { name: /good (morning|afternoon|evening), detective/i })).toBeTruthy();
     expect(screen.getAllByText('Black wireless earbuds case').length).toBeGreaterThan(0);
     expect(screen.getAllByText('Green Hydro Flask bottle').length).toBeGreaterThan(0);
+    expect(screen.getAllByRole('img', { name: /rules-based lead: \d+%/i }).length).toBeGreaterThan(0);
 
     await user.click(screen.getByRole('button', { name: 'Explore items' }));
     const foundTab = screen.getByRole('tab', { name: /^found$/i });
@@ -244,5 +256,23 @@ describe('Trace MVP flows', () => {
     });
     expect(screen.queryByText(unrelatedAnswer)).toBeNull();
     expect(screen.queryByText(REVIEW_PRIVATE_CLUE)).toBeNull();
+  });
+
+  it('offers a working report action when matching and agent activity are empty', async () => {
+    const user = userEvent.setup();
+    seedReportOnlyData();
+    render(<App />);
+
+    expect(screen.getByText(/rules-based leads compare public item details/i)).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: /add a report/i }));
+    expect(screen.getByRole('dialog')).toBeTruthy();
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+
+    await user.click(screen.getByRole('button', { name: 'Agent activity' }));
+    expect(screen.getByRole('heading', { name: 'No investigations yet' })).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: 'Start a report' }));
+    expect(screen.getByRole('dialog')).toBeTruthy();
+    expect(within(screen.getByRole('dialog')).getByLabelText(/what is the item/i)).toBeTruthy();
   });
 });

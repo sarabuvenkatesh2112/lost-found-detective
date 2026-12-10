@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from 'react';
 import {
-  Activity, ArrowRight, ArrowUpRight, Bell, CalendarDays, Check, CheckCircle2, ChevronDown,
-  ChevronRight, Clock3, Compass, Crosshair, Database, FileText, HeartHandshake, Inbox, Info,
-  MapPin, Menu, Plus, Search, ShieldCheck, Sparkles, Upload, X, Zap,
+  Activity, ArrowRight, ArrowUpRight, Bell, Briefcase, CalendarDays, Check, CheckCircle2, ChevronDown,
+  ChevronRight, Clock3, Compass, Crosshair, Database, FileText, GlassWater, Glasses, Headphones,
+  HeartHandshake, Inbox, Info, KeyRound, Laptop, MapPin, Menu, Package, Plus, Search, ShieldCheck,
+  Shirt, Smartphone, Sparkles, Upload, Wallet, X, Zap,
 } from 'lucide-react';
 import { runTriage } from './lib/agents';
 import { clueSimilarity, confidenceLabel, findMatches, getConfidenceTier } from './lib/matching';
@@ -46,17 +47,23 @@ function greeting(): string {
   return 'Good evening';
 }
 
-function itemEmoji(item: ItemReport): string {
+function itemGlyph(item: ItemReport): typeof Package {
   const text = `${item.title} ${item.category}`.toLowerCase();
-  if (/earbud|airpod|headphone/.test(text)) return '🎧';
-  if (/bottle|drinkware|flask/.test(text)) return '🥤';
-  if (/wallet|card/.test(text)) return '👛';
-  if (/bag|tote|backpack/.test(text)) return '👜';
-  if (/key/.test(text)) return '🔑';
-  if (/glass|spectacle/.test(text)) return '👓';
-  if (/laptop|computer/.test(text)) return '💻';
-  if (/phone|mobile/.test(text)) return '📱';
-  return '📦';
+  if (/earbud|airpod|headphone/.test(text)) return Headphones;
+  if (/bottle|drinkware|flask/.test(text)) return GlassWater;
+  if (/wallet|card/.test(text)) return Wallet;
+  if (/bag|tote|backpack/.test(text)) return Briefcase;
+  if (/key/.test(text)) return KeyRound;
+  if (/glass|spectacle/.test(text)) return Glasses;
+  if (/laptop|computer/.test(text)) return Laptop;
+  if (/phone|mobile/.test(text)) return Smartphone;
+  if (/shirt|clothing|clothes/.test(text)) return Shirt;
+  return Package;
+}
+
+function ItemGlyph({ item }: { item: ItemReport }) {
+  const Icon = itemGlyph(item);
+  return <Icon className="item-glyph-icon" aria-hidden="true" strokeWidth={1.55} />;
 }
 
 function artTone(item: ItemReport): string {
@@ -104,7 +111,7 @@ function StatusPill({ type }: { type: ItemType }) {
 function MatchBadge({ score }: { score: number }) {
   const confidence = getConfidenceTier(score);
   const label = confidenceLabel(confidence);
-  return <span className={`match-badge match-${confidence}`} title="Ranked using public item details only; this is not ownership proof."><Sparkles size={12} /><strong>{score}%</strong><span>{label}</span></span>;
+  return <span className={`match-badge match-${confidence}`} role="img" aria-label={`Rules-based lead: ${score}%, ${label}. Public details only; not ownership proof.`} title="Ranked using public item details only; this is not ownership proof."><Sparkles size={12} /><strong>{score}%</strong><span>{label}</span></span>;
 }
 
 function ItemArtwork({ item, compact = false }: { item: ItemReport; compact?: boolean }) {
@@ -115,7 +122,7 @@ function ItemArtwork({ item, compact = false }: { item: ItemReport; compact?: bo
       ) : (
         <>
           <div className="art-halo" />
-          <span className="item-emoji" aria-hidden="true">{itemEmoji(item)}</span>
+          <span className="item-emoji" aria-hidden="true"><ItemGlyph item={item} /></span>
           <span className="art-spark art-spark-one">✦</span>
           <span className="art-spark art-spark-two">✦</span>
         </>
@@ -226,22 +233,23 @@ function StatCard({ label, value, footnote, icon: Icon, tone }: { label: string;
 }
 
 function MatchRadar({
-  pairs, onOpen,
+  pairs, onOpen, onReport,
 }: {
   pairs: ReturnType<typeof pairList>; onOpen: (item: ItemReport) => void;
+  onReport: (type: ItemType) => void;
 }) {
   const clues = pairs.slice(0, 3);
   return (
     <section className="panel match-radar">
       <div className="panel-heading">
         <div><div className="eyebrow">THE MATCH RADAR</div><h2>Candidate clues</h2></div>
-        <span className="radar-pulse"><span />LIVE</span>
+        <span className="radar-pulse"><span />RULES-BASED</span>
       </div>
       {clues.length ? (
         <div className="radar-list">
           {clues.map((pair) => (
             <button type="button" className="radar-row glass-row" key={pair.lost.id} onClick={() => onOpen(pair.found)}>
-              <span className={`radar-thumb ${artTone(pair.found)}`}>{pair.found.photo ? <img src={pair.found.photo} alt="" /> : itemEmoji(pair.found)}</span>
+              <span className={`radar-thumb ${artTone(pair.found)}`}>{pair.found.photo ? <img src={pair.found.photo} alt="" /> : <ItemGlyph item={pair.found} />}</span>
               <span className="radar-copy"><strong>{pair.found.title}</strong><small><MapPin size={11} />{pair.found.location}</small><span className="radar-reasons">{pair.reasons.slice(0, 2).join(' · ')}</span>{pair.cautions.length > 0 && <span className="radar-cautions">{pair.cautions[0]}</span>}</span>
               <span className={`radar-confidence radar-${pair.confidence}`}><strong>{pair.score}%</strong><small>{confidenceLabel(pair.confidence)}</small></span>
               <ChevronRight className="radar-arrow" size={15} />
@@ -249,9 +257,9 @@ function MatchRadar({
           ))}
         </div>
       ) : (
-        <div className="radar-empty"><Crosshair size={24} /><p>No compatible clues yet.</p><small>Report an item to start the search.</small></div>
+        <div className="radar-empty"><Crosshair size={24} /><p>No compatible clues yet.</p><small>Report an item to start the search.</small><button type="button" className="text-link glass-link" onClick={() => onReport('lost')}>Add a report <ArrowRight size={13} /></button></div>
       )}
-      <div className="radar-note"><Sparkles size={14} /><span>Specific type and category lead the score, followed by brand, color, features, place, and date. Weak clues are not likely matches.</span></div>
+      <div className="radar-note"><Sparkles size={14} /><span>Rules-based leads compare public item details, then use place and date for context. A score is a clue, never proof of ownership.</span></div>
     </section>
   );
 }
@@ -337,7 +345,7 @@ function DashboardView({
 
       <section className="stats-grid" aria-label="Community activity">
         <StatCard label="Open reports" value={openCount} footnote="In your neighborhood" icon={Inbox} tone="stat-mint" />
-        <StatCard label="Strong matches" value={strongPairs} footnote="Waiting for a closer look" icon={Crosshair} tone="stat-lime" />
+        <StatCard label="Strong leads" value={strongPairs} footnote="Public details, human review" icon={Crosshair} tone="stat-lime" />
         <StatCard label="Items reunited" value={returnedCount} footnote="One happy ending at a time" icon={HeartHandshake} tone="stat-peach" />
       </section>
 
@@ -357,7 +365,7 @@ function DashboardView({
         </section>
 
         <aside className="right-rail">
-          <MatchRadar pairs={pairs} onOpen={onOpen} />
+          <MatchRadar pairs={pairs} onOpen={onOpen} onReport={onReport} />
           <AgentMini run={latestRun} onViewAll={onActivity} />
           <SafetyCard />
           <div className="storage-footnote"><Database size={13} /><span>Local demo data</span><span className="storage-divider">·</span><span>Saved in this browser</span></div>
@@ -379,12 +387,12 @@ function BrowseView({
         <div><div className="eyebrow eyebrow-with-dot"><span className="live-dot" />HYDERABAD COMMUNITY BOARD</div><h1>Explore the neighborhood<span className="title-period">.</span></h1><p>Every clue brings somebody a little closer to their stuff.</p></div>
         <button type="button" className="button button-primary glass-button glass-button--primary" onClick={() => onReport('lost')}><Plus size={16} />Post a report</button>
       </div>
-      <div className="browse-insight"><div className="browse-insight-icon"><Crosshair size={20} /></div><div><strong>Every listing gets a detective squad.</strong><span>Reports are ranked by item details, location, and timing — then a person checks ownership.</span></div><span className="browse-count">{items.length}<small>LISTINGS</small></span></div>
+      <div className="browse-insight"><div className="browse-insight-icon"><Crosshair size={20} /></div><div><strong>Transparent, rules-based leads.</strong><span>Only public listing details are compared. Private clues stay private, and a person confirms ownership.</span></div><span className="browse-count">{items.length}<small>LISTINGS</small></span></div>
       <div className="browse-toolbar">
         <div className="filter-tabs" role="tablist" aria-label="Filter listings">
           {(['all', 'lost', 'found'] as FeedFilter[]).map((option) => <button role="tab" aria-selected={filter === option} key={option} className={`glass-button glass-button--segmented ${filter === option ? 'filter-active' : ''}`} onClick={() => onFilter(option)}>{option === 'all' ? 'All items' : option === 'lost' ? 'Lost' : 'Found'}{option === 'all' && <span>{data.items.length}</span>}</button>)}
         </div>
-        <span className="browse-results">Showing <strong>{items.length}</strong> reports</span>
+        <span className="browse-results" aria-live="polite">Showing <strong>{items.length}</strong> reports</span>
       </div>
       {items.length ? <div className="item-grid item-grid-browse">{items.map((item) => <ItemCard key={item.id} item={item} items={data.items} onOpen={onOpen} />)}</div> : <EmptyState title="Nothing on this trail" message="Try a different search or filter. You can also add the first report." action="Create a report" onAction={() => onReport('lost')} />}
       <div className="browse-safety"><ShieldCheck size={16} /><span>Keep unique identifying details private. They help us verify the right owner later.</span></div>
@@ -425,7 +433,7 @@ function ReportsView({
         <div className="panel-heading"><div><div className="eyebrow">OPEN CASES</div><h2>Your neighborhood reports</h2></div><span className="case-count">{mine.length} total</span></div>
         {mine.length ? <div className="my-report-list">{mine.map((item) => {
           const best = itemMatches(item, data.items).at(0);
-          return <button type="button" className="my-report-row glass-row" key={item.id} onClick={() => onOpen(item)}><span className={`my-report-art ${artTone(item)}`}>{item.photo ? <img src={item.photo} alt="" /> : itemEmoji(item)}</span><span className="my-report-main"><span><StatusPill type={item.type} /><small>{item.category}</small></span><strong>{item.title}</strong><small><MapPin size={12} />{item.location} · reported {relativeTime(item.createdAt)}</small></span><span className="my-report-end">{best ? <MatchBadge score={best.score} /> : <span className="waiting-label"><Clock3 size={13} />Searching</span>}<ChevronRight size={17} /></span></button>;
+          return <button type="button" className="my-report-row glass-row" key={item.id} onClick={() => onOpen(item)}><span className={`my-report-art ${artTone(item)}`}>{item.photo ? <img src={item.photo} alt="" /> : <ItemGlyph item={item} />}</span><span className="my-report-main"><span><StatusPill type={item.type} /><small>{item.category}</small></span><strong>{item.title}</strong><small><MapPin size={12} />{item.location} · reported {relativeTime(item.createdAt)}</small></span><span className="my-report-end">{best ? <MatchBadge score={best.score} /> : <span className="waiting-label"><Clock3 size={13} />Searching</span>}<ChevronRight size={17} /></span></button>;
         })}</div> : <EmptyState title="Your case file is clear" message="File a lost or found report and your detective squad will get right on it." action="File your first report" onAction={() => onReport('lost')} />}
       </section>
       <section className="panel claims-panel" aria-labelledby="submitted-claims-heading">
@@ -456,7 +464,7 @@ function ReportsView({
   );
 }
 
-function ActivityView({ data, onOpenItem }: { data: AppData; onOpenItem: (item: ItemReport) => void }) {
+function ActivityView({ data, onOpenItem, onReport }: { data: AppData; onOpenItem: (item: ItemReport) => void; onReport: (type: ItemType) => void }) {
   const sortedRuns = [...data.agentRuns].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   return (
     <>
@@ -466,7 +474,7 @@ function ActivityView({ data, onOpenItem }: { data: AppData; onOpenItem: (item: 
       </div>
       <div className="workflow-explainer"><div className="workflow-mark"><Sparkles size={21} /></div><div><strong>Meet the detective squad</strong><p>These focused, transparent agents use listing text, category, time, and location to rank leads. They do not decide ownership, and no private clue is displayed in the public feed.</p></div></div>
       <div className="workflow-legend">CASE WORKFLOW <span /><span className="legend-line" /></div>
-      {sortedRuns.length ? <div className="activity-list">{sortedRuns.map((run) => <AgentRunCard key={run.id} run={run} onOpen={() => { const item = data.items.find((candidate) => candidate.id === run.itemId); if (item) onOpenItem(item); }} />)}</div> : <EmptyState title="No investigations yet" message="File a report and the five-agent workflow will begin." action="Start a report" onAction={() => {}} />}
+      {sortedRuns.length ? <div className="activity-list">{sortedRuns.map((run) => <AgentRunCard key={run.id} run={run} onOpen={() => { const item = data.items.find((candidate) => candidate.id === run.itemId); if (item) onOpenItem(item); }} />)}</div> : <EmptyState title="No investigations yet" message="File a report and the rules-based workflow will begin." action="Start a report" onAction={() => onReport('lost')} />}
       <div className="activity-footnote"><ShieldCheck size={15} /><span>Matching is assistive only. Every item return must be verified and agreed to by a person.</span></div>
     </>
   );
@@ -690,7 +698,7 @@ function ClaimModal({ item, items, onClose, onSubmit }: {
   return (
     <ModalFrame onClose={close} isClosing={isClosing} className="claim-modal">
       <div className="modal-heading"><div><div className="eyebrow">OWNERSHIP CHECK</div><h2>Is this one yours?</h2><p>Share a private detail that is not visible in the listing.</p></div><button className="modal-close glass-button glass-button--icon" onClick={() => close()} aria-label="Close claim form"><X size={19} /></button></div>
-      <div className="claim-item-preview"><span className={`claim-preview-art ${artTone(item)}`}>{item.photo ? <img src={item.photo} alt="" /> : itemEmoji(item)}</span><span><small>FOUND ITEM</small><strong>{item.title}</strong><span><MapPin size={12} />{item.location}</span></span></div>
+      <div className="claim-item-preview"><span className={`claim-preview-art ${artTone(item)}`}>{item.photo ? <img src={item.photo} alt="" /> : <ItemGlyph item={item} />}</span><span><small>FOUND ITEM</small><strong>{item.title}</strong><span><MapPin size={12} />{item.location}</span></span></div>
       <form className="report-form" onSubmit={submit}>
         <div className="claim-safety-copy"><ShieldCheck size={17} /><span>For example: a small mark, a hidden sticker, or what was inside. This answer is kept private.</span></div>
         <div className="form-field"><label htmlFor="claim-details">What detail can verify it is yours? <span>*</span></label><textarea id="claim-details" rows={3} maxLength={280} placeholder="A detail that you did not include in the public post..." value={details} onChange={(event) => setDetails(event.target.value)} required data-modal-autofocus /></div>
@@ -729,7 +737,7 @@ function ClaimReviewModal({
   return (
     <ModalFrame onClose={close} isClosing={isClosing} className="claim-review-modal">
       <div className="modal-heading"><div><div className="eyebrow">PRIVATE OWNERSHIP REVIEW</div><h2>Review incoming claim</h2><p>Compare the claimant’s answer with the private clue saved on their lost report.</p></div><button className="modal-close glass-button glass-button--icon" onClick={() => close()} aria-label="Close claim review"><X size={19} /></button></div>
-      <div className="claim-review-item"><span className={`claim-preview-art ${artTone(foundItem)}`}>{foundItem.photo ? <img src={foundItem.photo} alt="" /> : itemEmoji(foundItem)}</span><span><small>YOUR FOUND REPORT</small><strong>{foundItem.title}</strong><span><MapPin size={12} />{foundItem.location}</span></span></div>
+      <div className="claim-review-item"><span className={`claim-preview-art ${artTone(foundItem)}`}>{foundItem.photo ? <img src={foundItem.photo} alt="" /> : <ItemGlyph item={foundItem} />}</span><span><small>YOUR FOUND REPORT</small><strong>{foundItem.title}</strong><span><MapPin size={12} />{foundItem.location}</span></span></div>
       <section className="claim-evidence-comparison" aria-labelledby="claim-evidence-heading">
         <div className="eyebrow" id="claim-evidence-heading">PRIVATE EVIDENCE COMPARISON</div>
         <div className="claim-evidence-grid">
@@ -763,7 +771,7 @@ function DetailModal({ item, items, claims, onClose, onOpen, onClaim }: {
         <p className="detail-description">{item.description}</p>
         <div className="detail-facts"><span><MapPin size={15} /><span><small>{item.type === 'lost' ? 'LAST SEEN' : 'FOUND AT'}</small><strong>{item.location}</strong></span></span><span><CalendarDays size={15} /><span><small>WHEN</small><strong>{formatDate(item.occurredAt)}</strong></span></span></div>
         {item.demo && <div className="detail-demo-note"><Info size={14} />Community sample listing to help you explore the demo.</div>}
-        {matches.length > 0 && <div className="detail-matches"><div className="eyebrow detail-match-heading">RELATED CLUES <span className="detail-match-count">{matches.length}</span><small>Ranked using public report details only; a weak clue is not a likely match.</small></div>{matches.map((match) => <button type="button" className="detail-match-row glass-row" key={match.item.id} onClick={() => onOpen(match.item)}><span className={`detail-match-thumb ${artTone(match.item)}`}>{match.item.photo ? <img src={match.item.photo} alt="" /> : itemEmoji(match.item)}</span><span className="detail-match-copy"><strong>{match.item.title}</strong><small><MapPin size={11} />{match.item.location}</small><span className="detail-match-reasons">{match.reasons.join(' · ')}</span>{match.cautions.length > 0 && <span className="detail-match-cautions">Caution: {match.cautions.join(' · ')}</span>}</span><MatchBadge score={match.score} /><ChevronRight size={14} /></button>)}</div>}
+        {matches.length > 0 && <div className="detail-matches"><div className="eyebrow detail-match-heading">RELATED CLUES <span className="detail-match-count">{matches.length}</span><small>Ranked using public report details only; a weak clue is not a likely match.</small></div>{matches.map((match) => <button type="button" className="detail-match-row glass-row" key={match.item.id} onClick={() => onOpen(match.item)}><span className={`detail-match-thumb ${artTone(match.item)}`}>{match.item.photo ? <img src={match.item.photo} alt="" /> : <ItemGlyph item={match.item} />}</span><span className="detail-match-copy"><strong>{match.item.title}</strong><small><MapPin size={11} />{match.item.location}</small><span className="detail-match-reasons">{match.reasons.join(' · ')}</span>{match.cautions.length > 0 && <span className="detail-match-cautions">Caution: {match.cautions.join(' · ')}</span>}</span><MatchBadge score={match.score} /><ChevronRight size={14} /></button>)}</div>}
         {ownClaim && <div className="claim-existing"><ClaimStatusTag status={ownClaim.status} /><span>Your private claim is on this browser.</span></div>}
         {item.type === 'found' && !ownClaim && <button className="button button-primary glass-button glass-button--primary detail-claim-button" onClick={() => onClaim(item)}><ShieldCheck size={16} />I think this is mine <ArrowRight size={15} /></button>}
         {item.type === 'lost' && <div className="detail-private-note"><ShieldCheck size={16} /><span>Ownership clue is private. It is never shared on the public listing.</span></div>}
@@ -854,7 +862,7 @@ export default function App() {
             {view === 'overview' && <DashboardView data={data} feedItems={dashboardItems} filter={filter} onFilter={setFilter} onOpen={setSelectedItem} onReport={openReport} onBrowse={() => changeView('browse')} onActivity={() => changeView('activity')} />}
             {view === 'browse' && <BrowseView data={data} items={filteredItems} filter={filter} onFilter={setFilter} onOpen={setSelectedItem} onReport={openReport} />}
             {view === 'reports' && <ReportsView data={data} onOpen={setSelectedItem} onReport={openReport} onReviewClaim={setReviewingClaimId} />}
-            {view === 'activity' && <ActivityView data={data} onOpenItem={setSelectedItem} />}
+            {view === 'activity' && <ActivityView data={data} onOpenItem={setSelectedItem} onReport={openReport} />}
           </div>
           <footer className="page-footer"><span>TRACE<span className="footer-period">.</span> · A little detective work, a lot of community.</span><span>LOCAL DEMO MODE <span className="live-dot" /></span></footer>
         </main>
