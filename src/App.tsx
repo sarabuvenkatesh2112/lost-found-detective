@@ -77,6 +77,74 @@ function artTone(item: ItemReport): string {
   return 'tone-neutral';
 }
 
+const SAMPLE_IMAGE_ALTS: Record<string, string> = {
+  'demo-found-earbuds': 'Black wireless earbuds in an open charging case on weathered wood.',
+  'demo-lost-airpods': 'Black earbuds and their charging case on a vivid yellow background.',
+  'demo-found-bottle': 'Green Hydro Flask bottle on a wood slab outdoors.',
+  'demo-lost-bottle': 'Unbranded forest-green stainless-steel water bottle on a white table.',
+  'demo-lost-wallet': 'Brown leather bifold wallet on a wooden tabletop.',
+  'demo-found-tote': 'Brown canvas tote on a white tabletop beside potted plants.',
+  'demo-found-keys': 'Three silver keys and a ring on a white background.',
+  'demo-lost-glasses': 'Tortoiseshell eyeglasses in shallow focus on a tabletop.',
+};
+
+function itemImageSource(item: ItemReport): string | undefined {
+  return item.photo || (item.demo ? item.image : undefined);
+}
+
+function itemImageAlt(item: ItemReport): string {
+  if (item.photo) return `Uploaded photo for ${item.title}`;
+  return SAMPLE_IMAGE_ALTS[item.id] ?? `Reference photo of ${item.title}`;
+}
+
+function ItemPhoto({ item, alt }: { item: ItemReport; alt: string }) {
+  const source = itemImageSource(item);
+  const [imageState, setImageState] = useState<{ source: string; status: 'loading' | 'loaded' | 'error' } | null>(null);
+  if (!source) return null;
+
+  const status = imageState?.source === source ? imageState.status : 'loading';
+  return (
+    <>
+      {status !== 'loaded' && (
+        <span
+          className={`item-photo-fallback photo-${status}`}
+          {...(status === 'error' ? { role: 'img', 'aria-label': `Photo unavailable for ${item.title}` } : { 'aria-hidden': true })}
+        >
+          {status === 'error' ? 'Photo unavailable' : 'Loading photo…'}
+        </span>
+      )}
+      {status !== 'error' && (
+        <img
+          className={`item-photo${status === 'loaded' ? ' is-loaded' : ''}`}
+          src={source}
+          alt={alt}
+          loading="lazy"
+          decoding="async"
+          onLoad={() => setImageState({ source, status: 'loaded' })}
+          onError={() => setImageState({ source, status: 'error' })}
+        />
+      )}
+    </>
+  );
+}
+
+function ItemThumbnail({ item, className }: { item: ItemReport; className: string }) {
+  const source = itemImageSource(item);
+  const [failedSource, setFailedSource] = useState<string | undefined>();
+  const showPhoto = Boolean(source) && failedSource !== source;
+  return (
+    <span className={`${className} ${artTone(item)}`}>
+      {showPhoto ? (
+        <img className="item-thumbnail-photo" src={source} alt="" loading="lazy" decoding="async" onError={() => setFailedSource(source)} />
+      ) : item.demo ? (
+        <span className="item-thumbnail-placeholder" aria-hidden="true" />
+      ) : (
+        <ItemGlyph item={item} />
+      )}
+    </span>
+  );
+}
+
 function itemMatches(item: ItemReport, items: ItemReport[]): ItemMatch[] {
   return findMatches(item, items);
 }
@@ -115,10 +183,13 @@ function MatchBadge({ score }: { score: number }) {
 }
 
 function ItemArtwork({ item, compact = false }: { item: ItemReport; compact?: boolean }) {
+  const imageSource = itemImageSource(item);
   return (
     <div className={`item-art ${artTone(item)} ${compact ? 'art-compact' : ''}`}>
-      {item.photo ? (
-        <img className="item-photo" src={item.photo} alt={item.title} />
+      {imageSource ? (
+        <ItemPhoto item={item} alt={itemImageAlt(item)} />
+      ) : item.demo ? (
+        <span className="item-photo-fallback photo-error" role="img" aria-label={`Photo unavailable for ${item.title}`}>Photo unavailable</span>
       ) : (
         <>
           <div className="art-halo" />
@@ -249,7 +320,7 @@ function MatchRadar({
         <div className="radar-list">
           {clues.map((pair) => (
             <button type="button" className="radar-row glass-row" key={pair.lost.id} onClick={() => onOpen(pair.found)}>
-              <span className={`radar-thumb ${artTone(pair.found)}`}>{pair.found.photo ? <img src={pair.found.photo} alt="" /> : <ItemGlyph item={pair.found} />}</span>
+              <ItemThumbnail item={pair.found} className="radar-thumb" />
               <span className="radar-copy"><strong>{pair.found.title}</strong><small><MapPin size={11} />{pair.found.location}</small><span className="radar-reasons">{pair.reasons.slice(0, 2).join(' · ')}</span>{pair.cautions.length > 0 && <span className="radar-cautions">{pair.cautions[0]}</span>}</span>
               <span className={`radar-confidence radar-${pair.confidence}`}><strong>{pair.score}%</strong><small>{confidenceLabel(pair.confidence)}</small></span>
               <ChevronRight className="radar-arrow" size={15} />
@@ -433,7 +504,7 @@ function ReportsView({
         <div className="panel-heading"><div><div className="eyebrow">OPEN CASES</div><h2>Your neighborhood reports</h2></div><span className="case-count">{mine.length} total</span></div>
         {mine.length ? <div className="my-report-list">{mine.map((item) => {
           const best = itemMatches(item, data.items).at(0);
-          return <button type="button" className="my-report-row glass-row" key={item.id} onClick={() => onOpen(item)}><span className={`my-report-art ${artTone(item)}`}>{item.photo ? <img src={item.photo} alt="" /> : <ItemGlyph item={item} />}</span><span className="my-report-main"><span><StatusPill type={item.type} /><small>{item.category}</small></span><strong>{item.title}</strong><small><MapPin size={12} />{item.location} · reported {relativeTime(item.createdAt)}</small></span><span className="my-report-end">{best ? <MatchBadge score={best.score} /> : <span className="waiting-label"><Clock3 size={13} />Searching</span>}<ChevronRight size={17} /></span></button>;
+          return <button type="button" className="my-report-row glass-row" key={item.id} onClick={() => onOpen(item)}><ItemThumbnail item={item} className="my-report-art" /><span className="my-report-main"><span><StatusPill type={item.type} /><small>{item.category}</small></span><strong>{item.title}</strong><small><MapPin size={12} />{item.location} · reported {relativeTime(item.createdAt)}</small></span><span className="my-report-end">{best ? <MatchBadge score={best.score} /> : <span className="waiting-label"><Clock3 size={13} />Searching</span>}<ChevronRight size={17} /></span></button>;
         })}</div> : <EmptyState title="Your case file is clear" message="File a lost or found report and your detective squad will get right on it." action="File your first report" onAction={() => onReport('lost')} />}
       </section>
       <section className="panel claims-panel" aria-labelledby="submitted-claims-heading">
@@ -698,7 +769,7 @@ function ClaimModal({ item, items, onClose, onSubmit }: {
   return (
     <ModalFrame onClose={close} isClosing={isClosing} className="claim-modal">
       <div className="modal-heading"><div><div className="eyebrow">OWNERSHIP CHECK</div><h2>Is this one yours?</h2><p>Share a private detail that is not visible in the listing.</p></div><button className="modal-close glass-button glass-button--icon" onClick={() => close()} aria-label="Close claim form"><X size={19} /></button></div>
-      <div className="claim-item-preview"><span className={`claim-preview-art ${artTone(item)}`}>{item.photo ? <img src={item.photo} alt="" /> : <ItemGlyph item={item} />}</span><span><small>FOUND ITEM</small><strong>{item.title}</strong><span><MapPin size={12} />{item.location}</span></span></div>
+      <div className="claim-item-preview"><ItemThumbnail item={item} className="claim-preview-art" /><span><small>FOUND ITEM</small><strong>{item.title}</strong><span><MapPin size={12} />{item.location}</span></span></div>
       <form className="report-form" onSubmit={submit}>
         <div className="claim-safety-copy"><ShieldCheck size={17} /><span>For example: a small mark, a hidden sticker, or what was inside. This answer is kept private.</span></div>
         <div className="form-field"><label htmlFor="claim-details">What detail can verify it is yours? <span>*</span></label><textarea id="claim-details" rows={3} maxLength={280} placeholder="A detail that you did not include in the public post..." value={details} onChange={(event) => setDetails(event.target.value)} required data-modal-autofocus /></div>
@@ -737,7 +808,7 @@ function ClaimReviewModal({
   return (
     <ModalFrame onClose={close} isClosing={isClosing} className="claim-review-modal">
       <div className="modal-heading"><div><div className="eyebrow">PRIVATE OWNERSHIP REVIEW</div><h2>Review incoming claim</h2><p>Compare the claimant’s answer with the private clue saved on their lost report.</p></div><button className="modal-close glass-button glass-button--icon" onClick={() => close()} aria-label="Close claim review"><X size={19} /></button></div>
-      <div className="claim-review-item"><span className={`claim-preview-art ${artTone(foundItem)}`}>{foundItem.photo ? <img src={foundItem.photo} alt="" /> : <ItemGlyph item={foundItem} />}</span><span><small>YOUR FOUND REPORT</small><strong>{foundItem.title}</strong><span><MapPin size={12} />{foundItem.location}</span></span></div>
+      <div className="claim-review-item"><ItemThumbnail item={foundItem} className="claim-preview-art" /><span><small>YOUR FOUND REPORT</small><strong>{foundItem.title}</strong><span><MapPin size={12} />{foundItem.location}</span></span></div>
       <section className="claim-evidence-comparison" aria-labelledby="claim-evidence-heading">
         <div className="eyebrow" id="claim-evidence-heading">PRIVATE EVIDENCE COMPARISON</div>
         <div className="claim-evidence-grid">
@@ -771,7 +842,7 @@ function DetailModal({ item, items, claims, onClose, onOpen, onClaim }: {
         <p className="detail-description">{item.description}</p>
         <div className="detail-facts"><span><MapPin size={15} /><span><small>{item.type === 'lost' ? 'LAST SEEN' : 'FOUND AT'}</small><strong>{item.location}</strong></span></span><span><CalendarDays size={15} /><span><small>WHEN</small><strong>{formatDate(item.occurredAt)}</strong></span></span></div>
         {item.demo && <div className="detail-demo-note"><Info size={14} />Community sample listing to help you explore the demo.</div>}
-        {matches.length > 0 && <div className="detail-matches"><div className="eyebrow detail-match-heading">RELATED CLUES <span className="detail-match-count">{matches.length}</span><small>Ranked using public report details only; a weak clue is not a likely match.</small></div>{matches.map((match) => <button type="button" className="detail-match-row glass-row" key={match.item.id} onClick={() => onOpen(match.item)}><span className={`detail-match-thumb ${artTone(match.item)}`}>{match.item.photo ? <img src={match.item.photo} alt="" /> : <ItemGlyph item={match.item} />}</span><span className="detail-match-copy"><strong>{match.item.title}</strong><small><MapPin size={11} />{match.item.location}</small><span className="detail-match-reasons">{match.reasons.join(' · ')}</span>{match.cautions.length > 0 && <span className="detail-match-cautions">Caution: {match.cautions.join(' · ')}</span>}</span><MatchBadge score={match.score} /><ChevronRight size={14} /></button>)}</div>}
+        {matches.length > 0 && <div className="detail-matches"><div className="eyebrow detail-match-heading">RELATED CLUES <span className="detail-match-count">{matches.length}</span><small>Ranked using public report details only; a weak clue is not a likely match.</small></div>{matches.map((match) => <button type="button" className="detail-match-row glass-row" key={match.item.id} onClick={() => onOpen(match.item)}><ItemThumbnail item={match.item} className="detail-match-thumb" /><span className="detail-match-copy"><strong>{match.item.title}</strong><small><MapPin size={11} />{match.item.location}</small><span className="detail-match-reasons">{match.reasons.join(' · ')}</span>{match.cautions.length > 0 && <span className="detail-match-cautions">Caution: {match.cautions.join(' · ')}</span>}</span><MatchBadge score={match.score} /><ChevronRight size={14} /></button>)}</div>}
         {ownClaim && <div className="claim-existing"><ClaimStatusTag status={ownClaim.status} /><span>Your private claim is on this browser.</span></div>}
         {item.type === 'found' && !ownClaim && <button className="button button-primary glass-button glass-button--primary detail-claim-button" onClick={() => onClaim(item)}><ShieldCheck size={16} />I think this is mine <ArrowRight size={15} /></button>}
         {item.type === 'lost' && <div className="detail-private-note"><ShieldCheck size={16} /><span>Ownership clue is private. It is never shared on the public listing.</span></div>}

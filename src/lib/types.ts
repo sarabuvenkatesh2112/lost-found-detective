@@ -12,6 +12,8 @@ export interface ItemReport {
   location: string;
   occurredAt: string;
   createdAt: string;
+  /** Local reference photo for curated community samples. User uploads continue to use `photo`. */
+  image?: string;
   photo?: string;
   /** Private detail shared only with the claimant / verification workflow. */
   proofClue?: string;

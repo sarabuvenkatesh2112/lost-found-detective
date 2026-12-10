@@ -156,6 +156,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
 .item-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .item-card { min-width: 0; overflow: hidden; border: 1px solid #e9ede7; border-radius: 12px; background: #fff; cursor: pointer; box-shadow: 0 2px 7px rgba(33,57,42,.02); transition: border-color .18s, transform .18s, box-shadow .18s; }
 .item-card:hover { border-color: #d2dfd1; transform: translateY(-2px); box-shadow: 0 9px 21px rgba(33,57,42,.075); }
+.item-card:hover .item-photo.is-loaded { transform: scale(1.035); }
 .item-art { position: relative; height: 126px; display: grid; place-items: center; overflow: hidden; isolation: isolate; }
 .item-art::before, .item-art::after { content: ''; position: absolute; z-index: -1; border-radius: 50%; background: rgba(255,255,255,.38); }
 .item-art::before { width: 142px; height: 142px; right: -24px; top: -67px; }
@@ -167,7 +168,12 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
 .tone-lilac { background: linear-gradient(145deg,#e8e3f1,#edebef 53%,#d9d7e9); }
 .tone-peach { background: linear-gradient(145deg,#f6e7dd,#f2e7e0 55%,#e8d7cd); }
 .tone-neutral { background: linear-gradient(145deg,#e9eee9,#eff0e9 55%,#dfe4df); }
-.item-photo { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.item-photo { position: absolute; z-index: 1; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: center; opacity: 0; transition: opacity .22s ease, transform .45s var(--motion-out); }
+.item-photo.is-loaded { opacity: 1; }
+.item-photo-fallback { position: absolute; z-index: 0; inset: 0; display: grid; place-items: center; padding: 12px; color: #6f8075; background: linear-gradient(135deg, #f6f8f4, #e7eee6); font-size: 9px; font-weight: 600; text-align: center; }
+.item-photo-fallback.photo-error { color: #68786d; background: linear-gradient(135deg, #f2f5f1, #e6ece5); }
+.item-thumbnail-photo { display: block; width: 100%; height: 100%; object-fit: cover; }
+.item-thumbnail-placeholder { display: block; width: 100%; height: 100%; background: linear-gradient(135deg, rgba(255,255,255,.35), rgba(62,82,66,.11)); }
 .item-emoji { position: relative; z-index: 1; display: block; filter: drop-shadow(0 7px 8px rgba(47,53,38,.12)); font-size: 57px; line-height: 1; transform: rotate(-5deg); }
 .art-halo { width: 89px; height: 89px; position: absolute; left: 50%; top: 52%; border: 1px solid rgba(255,255,255,.7); border-radius: 50%; background: rgba(255,255,255,.16); box-shadow: 0 0 0 13px rgba(255,255,255,.13), 0 0 0 26px rgba(255,255,255,.07); transform: translate(-50%,-50%); }
 .art-spark { position: absolute; z-index: 2; color: rgba(70,96,74,.42); font-size: 12px; }
@@ -969,7 +975,7 @@ button { -webkit-tap-highlight-color: transparent; touch-action: manipulation; }
 .top-search:focus-within { background: rgba(249,252,247,.94); box-shadow: 0 0 0 4px rgba(93,137,101,.12), 0 6px 18px rgba(38,72,46,.055); }
 .upload-zone { transition: border-color 180ms ease, background-color 180ms ease, box-shadow 180ms ease, transform 190ms var(--motion-out); }
 .upload-zone:focus-within { outline: 3px solid rgba(111,160,105,.42); outline-offset: 3px; border-color: #87aa86; box-shadow: 0 0 0 5px rgba(126,164,119,.1); }
-.upload-zone > img, .item-photo, .claim-preview-art img, .detail-match-thumb img { animation: trace-photo-in 250ms var(--motion-out) both; }
+.upload-zone > img, .claim-preview-art img, .detail-match-thumb img { animation: trace-photo-in 250ms var(--motion-out) both; }
 @keyframes trace-photo-in { from { opacity: .45; transform: scale(1.035); } to { opacity: 1; transform: scale(1); } }
 .empty-state, .radar-empty, .claims-empty { animation: trace-empty-in 300ms var(--motion-out) both; }
 @keyframes trace-empty-in { from { opacity: 0; transform: translateY(5px); } to { opacity: 1; transform: translateY(0); } }
@@ -1576,4 +1582,5 @@ body { color: var(--ink); font-size: 14px; line-height: 1.5; }
 
 @media (prefers-reduced-motion: reduce) {
   .item-card:hover, .glass-button:hover:not(:disabled), .glass-row:active { transform: none; }
+  .item-card:hover .item-photo.is-loaded { transform: none; }
 }
