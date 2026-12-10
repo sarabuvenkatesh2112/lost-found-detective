@@ -394,16 +394,22 @@ function BrowseView({
 
 function ClaimStatusTag({ status }: { status: ClaimStatus }) {
   const labels: Record<ClaimStatus, string> = {
-    review: 'Needs review', promising: 'Evidence aligns', approved: 'Approved', returned: 'Reunited',
+    review: 'Needs review', promising: 'Evidence aligns', verified: 'Verified', rejected: 'Rejected',
+    approved: 'Approved', returned: 'Reunited',
   };
   return <span className={`claim-status claim-${status}`}><span />{labels[status]}</span>;
 }
 
 function ReportsView({
-  data, onOpen, onReport,
-}: { data: AppData; onOpen: (item: ItemReport) => void; onReport: (type: ItemType) => void }) {
+  data, onOpen, onReport, onReviewClaim,
+}: {
+  data: AppData; onOpen: (item: ItemReport) => void; onReport: (type: ItemType) => void;
+  onReviewClaim: (claimId: string) => void;
+}) {
   const mine = data.items.filter((item) => item.reporterId === currentReporterId).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   const claims = data.claims;
+  const myFoundItemIds = new Set(mine.filter((item) => item.type === 'found').map((item) => item.id));
+  const incomingClaims = data.claims.filter((claim) => myFoundItemIds.has(claim.itemId));
   return (
     <>
       <div className="page-intro page-intro-compact">
@@ -422,13 +428,29 @@ function ReportsView({
           return <button className="my-report-row" key={item.id} onClick={() => onOpen(item)}><span className={`my-report-art ${artTone(item)}`}>{item.photo ? <img src={item.photo} alt="" /> : itemEmoji(item)}</span><span className="my-report-main"><span><StatusPill type={item.type} /><small>{item.category}</small></span><strong>{item.title}</strong><small><MapPin size={12} />{item.location} · reported {relativeTime(item.createdAt)}</small></span><span className="my-report-end">{best ? <MatchBadge score={best.score} /> : <span className="waiting-label"><Clock3 size={13} />Searching</span>}<ChevronRight size={17} /></span></button>;
         })}</div> : <EmptyState title="Your case file is clear" message="File a lost or found report and your detective squad will get right on it." action="File your first report" onAction={() => onReport('lost')} />}
       </section>
-      <section className="panel claims-panel">
-        <div className="panel-heading"><div><div className="eyebrow">CLAIM REVIEW</div><h2>Claims you've submitted</h2></div><ShieldCheck className="panel-heading-icon" size={20} /></div>
+      <section className="panel claims-panel" aria-labelledby="submitted-claims-heading">
+        <div className="panel-heading"><div><div className="eyebrow">CLAIMANT STATUS</div><h2 id="submitted-claims-heading">Claims you've submitted</h2></div><ShieldCheck className="panel-heading-icon" size={20} /></div>
         {claims.length ? <div className="claim-list">{claims.map((claim) => {
           const item = data.items.find((candidate) => candidate.id === claim.itemId);
           return <div className="claim-row" key={claim.id}><span className="claim-row-icon"><HeartHandshake size={16} /></span><span className="claim-row-main"><strong>{item?.title ?? 'Community item'}</strong><small>Submitted {relativeTime(claim.createdAt)}</small></span><ClaimStatusTag status={claim.status} /></div>;
         })}</div> : <div className="claims-empty"><div><strong>No claims yet.</strong><span>Found something that looks like yours? Share one private clue to request a review.</span></div><span className="claims-empty-badge"><ShieldCheck size={17} /> PRIVATE BY DESIGN</span></div>}
-        <p className="review-disclaimer"><Info size={13} />An “Evidence aligns” status is a promising lead, not automatic proof. Arrange a safe, in-person handoff.</p>
+        <p className="review-disclaimer"><Info size={13} />An “Evidence aligns” status is a promising lead, not automatic verification. A person must review the private evidence.</p>
+      </section>
+      <section className="panel incoming-claims-panel" aria-labelledby="incoming-claims-heading">
+        <div className="panel-heading"><div><div className="eyebrow">DEMO OWNER INBOX</div><h2 id="incoming-claims-heading">Incoming claims</h2></div><span className="demo-only-tag">DEMO ONLY</span></div>
+        <p className="incoming-claims-intro">Claims on found reports filed in this browser. Open one to compare private evidence and record a decision.</p>
+        {incomingClaims.length ? <div className="incoming-claim-list">{incomingClaims.map((claim) => {
+          const item = data.items.find((candidate) => candidate.id === claim.itemId);
+          if (!item) return null;
+          const pending = claim.status === 'review' || claim.status === 'promising';
+          return <button type="button" className="incoming-claim-row" key={claim.id} aria-label={`Review claim for ${item.title}`} onClick={() => onReviewClaim(claim.id)}>
+            <span className="claim-row-icon"><HeartHandshake size={16} /></span>
+            <span className="claim-row-main"><strong>{item.title}</strong><small>Received {relativeTime(claim.createdAt)}</small></span>
+            <ClaimStatusTag status={claim.status} />
+            <span className="incoming-claim-action">{pending ? 'Review' : 'View'}<ChevronRight size={14} /></span>
+          </button>;
+        })}</div> : <div className="claims-empty"><div><strong>No incoming claims yet.</strong><span>Claims on found reports you file in this browser will appear here.</span></div><span className="claims-empty-badge">DEMO REVIEWER MODE</span></div>}
+        <p className="demo-review-note"><Info size={13} />Demo functionality only: there is no sign-in. Anyone using this browser can open reviewer controls.</p>
       </section>
     </>
   );
@@ -598,6 +620,39 @@ function ClaimModal({ item, items, onClose, onSubmit }: {
   );
 }
 
+function ClaimReviewModal({
+  claim, foundItem, lostItem, onClose, onDecision,
+}: {
+  claim: OwnershipClaim; foundItem: ItemReport; lostItem?: ItemReport;
+  onClose: () => void; onDecision: (status: 'verified' | 'rejected') => void;
+}) {
+  const privateClue = lostItem?.proofClue?.trim();
+  const overlap = privateClue ? clueSimilarity(claim.details, privateClue) : null;
+  const overlapLabel = overlap === null
+    ? 'No linked private clue'
+    : overlap >= 0.7 ? 'High text overlap' : overlap >= 0.35 ? 'Some text overlap' : 'Low text overlap';
+  const canReview = claim.status === 'review' || claim.status === 'promising';
+
+  return (
+    <ModalFrame onClose={onClose} className="claim-review-modal">
+      <div className="modal-heading"><div><div className="eyebrow">PRIVATE OWNERSHIP REVIEW</div><h2>Review incoming claim</h2><p>Compare the claimant’s answer with the private clue saved on their lost report.</p></div><button className="modal-close" onClick={onClose} aria-label="Close claim review"><X size={19} /></button></div>
+      <div className="claim-review-item"><span className={`claim-preview-art ${artTone(foundItem)}`}>{foundItem.photo ? <img src={foundItem.photo} alt="" /> : itemEmoji(foundItem)}</span><span><small>YOUR FOUND REPORT</small><strong>{foundItem.title}</strong><span><MapPin size={12} />{foundItem.location}</span></span></div>
+      <section className="claim-evidence-comparison" aria-labelledby="claim-evidence-heading">
+        <div className="eyebrow" id="claim-evidence-heading">PRIVATE EVIDENCE COMPARISON</div>
+        <div className="claim-evidence-grid">
+          <div className="claim-evidence-copy"><small>CLAIMANT’S ANSWER</small><blockquote>{claim.details}</blockquote></div>
+          <div className="claim-overlap"><small>TEXT OVERLAP</small><strong>{overlap === null ? '—' : `${Math.round(overlap * 100)}%`}</strong><span>{overlapLabel}</span></div>
+          <div className="claim-evidence-copy claim-private-clue"><small>PRIVATE CLUE FROM LOST REPORT</small>{privateClue ? <blockquote>{privateClue}</blockquote> : <p>No linked lost report or private clue is available in this browser.</p>}</div>
+        </div>
+        <p className="claim-review-guidance">Overlap is only a review aid—not proof. A public match score never approves a claim; only an explicit reviewer decision changes its status.</p>
+      </section>
+      <div className="claim-demo-banner"><ShieldCheck size={17} /><span><strong>Demo reviewer controls</strong><small>No sign-in is used. Anyone with access to this browser can review these claims.</small></span></div>
+      {canReview ? <div className="claim-review-actions"><button type="button" className="button button-reject" onClick={() => onDecision('rejected')}><X size={15} />Reject Claim</button><button type="button" className="button button-primary" onClick={() => onDecision('verified')}><Check size={15} />Approve Claim</button></div> : <div className="claim-review-final"><ClaimStatusTag status={claim.status} /><span>This claim has already been reviewed.</span></div>}
+      <p className="local-note"><Database size={12} />Private claim data is stored in this browser’s local demo only.</p>
+    </ModalFrame>
+  );
+}
+
 function DetailModal({ item, items, claims, onClose, onOpen, onClaim }: {
   item: ItemReport; items: ItemReport[]; claims: OwnershipClaim[];
   onClose: () => void; onOpen: (item: ItemReport) => void; onClaim: (item: ItemReport) => void;
@@ -636,6 +691,7 @@ export default function App() {
   const [showReport, setShowReport] = useState(false);
   const [selectedItem, setSelectedItem] = useState<ItemReport | null>(null);
   const [claimTarget, setClaimTarget] = useState<ItemReport | null>(null);
+  const [reviewingClaimId, setReviewingClaimId] = useState<string | null>(null);
   const [toast, setToast] = useState('');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
@@ -654,6 +710,13 @@ export default function App() {
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   }, [data.items, filter, search]);
   const dashboardItems = view === 'overview' ? filteredItems.slice(0, 4) : filteredItems;
+  const reviewingClaim = data.claims.find((claim) => claim.id === reviewingClaimId);
+  const reviewFoundItem = reviewingClaim
+    ? data.items.find((item) => item.id === reviewingClaim.itemId && item.type === 'found')
+    : undefined;
+  const reviewLostItem = reviewingClaim?.matchedLostItemId
+    ? data.items.find((item) => item.id === reviewingClaim.matchedLostItemId && item.type === 'lost')
+    : undefined;
 
   const openReport = (type: ItemType) => { setReportType(type); setShowReport(true); setMobileMenuOpen(false); };
   const changeView = (nextView: View) => { setView(nextView); setMobileMenuOpen(false); if (nextView !== 'browse') setSearch(''); };
@@ -673,6 +736,18 @@ export default function App() {
     setSelectedItem(null);
     setToast(claim.status === 'promising' ? 'Private claim received — evidence aligns. A person still needs to confirm the handoff.' : 'Private claim received — it is queued for a manual review.');
   };
+  const decideClaim = (claimId: string, status: 'verified' | 'rejected') => {
+    const claim = data.claims.find((candidate) => candidate.id === claimId);
+    const foundItem = claim && data.items.find((item) => item.id === claim.itemId && item.type === 'found');
+    const pending = claim && (claim.status === 'review' || claim.status === 'promising');
+    if (!claim || !foundItem || foundItem.reporterId !== currentReporterId || !pending) return;
+    setData((current) => ({
+      ...current,
+      claims: current.claims.map((candidate) => candidate.id === claimId ? { ...candidate, status } : candidate),
+    }));
+    setReviewingClaimId(null);
+    setToast(status === 'verified' ? 'Claim approved — the claimant status is now Verified.' : 'Claim rejected — the claimant status is now Rejected.');
+  };
   const handleSearchSubmit = () => { setView('browse'); setMobileMenuOpen(false); };
 
   return (
@@ -683,7 +758,7 @@ export default function App() {
         <main className="main-content">
           {view === 'overview' && <DashboardView data={data} feedItems={dashboardItems} filter={filter} onFilter={setFilter} onOpen={setSelectedItem} onReport={openReport} onBrowse={() => changeView('browse')} onActivity={() => changeView('activity')} />}
           {view === 'browse' && <BrowseView data={data} items={filteredItems} filter={filter} onFilter={setFilter} onOpen={setSelectedItem} onReport={openReport} />}
-          {view === 'reports' && <ReportsView data={data} onOpen={setSelectedItem} onReport={openReport} />}
+          {view === 'reports' && <ReportsView data={data} onOpen={setSelectedItem} onReport={openReport} onReviewClaim={setReviewingClaimId} />}
           {view === 'activity' && <ActivityView data={data} onOpenItem={setSelectedItem} />}
           <footer className="page-footer"><span>TRACE<span className="footer-period">.</span> · A little detective work, a lot of community.</span><span>LOCAL DEMO MODE <span className="live-dot" /></span></footer>
         </main>
@@ -691,6 +766,7 @@ export default function App() {
       {showReport && <ReportModal initialType={reportType} onClose={() => setShowReport(false)} onSubmit={submitReport} />}
       {selectedItem && !claimTarget && <DetailModal item={selectedItem} items={data.items} claims={data.claims} onClose={() => setSelectedItem(null)} onOpen={setSelectedItem} onClaim={(item) => { setSelectedItem(null); setClaimTarget(item); }} />}
       {claimTarget && <ClaimModal item={claimTarget} items={data.items} onClose={() => setClaimTarget(null)} onSubmit={submitClaim} />}
+      {reviewingClaim && reviewFoundItem && <ClaimReviewModal key={reviewingClaim.id} claim={reviewingClaim} foundItem={reviewFoundItem} lostItem={reviewLostItem} onClose={() => setReviewingClaimId(null)} onDecision={(status) => decideClaim(reviewingClaim.id, status)} />}
       {toast && <Toast message={toast} onClose={() => setToast('')} />}
     </div>
   );

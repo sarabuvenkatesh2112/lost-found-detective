@@ -1,6 +1,6 @@
 export type ItemType = 'lost' | 'found';
 export type ListingStatus = 'open' | 'resolved';
-export type ClaimStatus = 'review' | 'promising' | 'approved' | 'returned';
+export type ClaimStatus = 'review' | 'promising' | 'verified' | 'rejected' | 'approved' | 'returned';
 export type MatchConfidence = 'strong' | 'possible' | 'weak';
 
 export interface ItemReport {
